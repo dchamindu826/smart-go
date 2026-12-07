@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../app_state.dart';
 import '../config.dart';
+import '../services/buses_api.dart';
 import '../services/eta.dart';
 import '../services/live_service.dart';
 import '../theme.dart';
@@ -24,15 +25,19 @@ class LiveScreen extends StatefulWidget {
 class LiveScreenState extends State<LiveScreen> {
   static const _colombo = LatLng(6.8721, 79.8890); // Nugegoda, until we know better
 
-  final _service = LiveService();
+  LiveService? _service;
   final _map = MapController();
   final _busField = TextEditingController(text: AppConfig.defaultBusId);
   final _speed = SpeedSmoother();
 
   StreamSubscription<BusPosition>? _posSub;
   StreamSubscription<LiveStatus>? _statusSub;
+  StreamSubscription<String>? _offlineSub;
   StreamSubscription<Position>? _meSub;
   Timer? _ticker;
+  Timer? _listTimer;
+  List<BusPosition> _liveBuses = const [];
+  bool _busOffline = false;
 
   LiveStatus _status = LiveStatus.connecting;
   BusPosition? _bus;
@@ -43,15 +48,49 @@ class LiveScreenState extends State<LiveScreen> {
   @override
   void initState() {
     super.initState();
-    _statusSub = _service.status.listen((s) => setState(() => _status = s));
-    _posSub = _service.positions.listen(_onPosition);
-    _service.connect();
-    _service.watch(_busField.text);
     _startMyLocation();
     // Refresh "updated x s ago" once a second.
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _bus != null) setState(() {});
     });
+    // The list of buses sharing right now.
+    _listTimer = Timer.periodic(const Duration(seconds: 8), (_) => _loadLiveBuses());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // (Re)connect when the server address is set or changed in Me → Server address.
+    final url = AppScope.of(context).serverUrl;
+    if (_service?.serverUrl != url) _connect(url);
+  }
+
+  void _connect(String url) {
+    _posSub?.cancel();
+    _statusSub?.cancel();
+    _offlineSub?.cancel();
+    _service?.dispose();
+    final service = LiveService(serverUrl: url);
+    _statusSub = service.status.listen((s) {
+      if (mounted) setState(() => _status = s);
+    });
+    _posSub = service.positions.listen(_onPosition);
+    _offlineSub = service.offline.listen((id) {
+      if (mounted && id == _busField.text.trim()) setState(() => _busOffline = true);
+    });
+    service.connect();
+    service.watch(_busField.text);
+    _service = service;
+    _bus = null;
+    _centredOnce = false;
+    _loadLiveBuses();
+  }
+
+  Future<void> _loadLiveBuses() async {
+    final service = _service;
+    if (service == null) return;
+    final list = await fetchLiveBuses(service.serverUrl);
+    if (mounted) setState(() => _liveBuses = list);
   }
 
   Future<void> _startMyLocation() async {
@@ -59,11 +98,15 @@ class LiveScreenState extends State<LiveScreen> {
     if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) return;
     _meSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10),
-    ).listen((pos) => setState(() => _me = LatLng(pos.latitude, pos.longitude)));
+    ).listen((pos) {
+      if (mounted) setState(() => _me = LatLng(pos.latitude, pos.longitude));
+    });
   }
 
   void _onPosition(BusPosition pos) {
+    if (!mounted) return;
     setState(() {
+      _busOffline = false;
       _bus = pos;
       _smoothSpeed = _speed.add(pos.speed);
     });
@@ -84,18 +127,21 @@ class LiveScreenState extends State<LiveScreen> {
     FocusScope.of(context).unfocus();
     setState(() {
       _bus = null;
+      _busOffline = false;
       _centredOnce = false;
     });
-    _service.watch(_busField.text);
+    _service?.watch(_busField.text);
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _listTimer?.cancel();
     _posSub?.cancel();
     _statusSub?.cancel();
+    _offlineSub?.cancel();
     _meSub?.cancel();
-    _service.dispose();
+    _service?.dispose();
     _busField.dispose();
     super.dispose();
   }
@@ -201,6 +247,48 @@ class LiveScreenState extends State<LiveScreen> {
               ]),
             ),
           ),
+          // Buses sharing their location right now: tap one to follow it.
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 72),
+              child: SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(color: p.cardStrong, borderRadius: BorderRadius.circular(20)),
+                      child: Row(children: [
+                        const Icon(Icons.circle, size: 9, color: Brand.ok),
+                        const SizedBox(width: 6),
+                        Text(
+                          _liveBuses.isEmpty ? s.t('noLiveBuses') : s.t('liveNow'),
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink2),
+                        ),
+                      ]),
+                    ),
+                    for (final b in _liveBuses)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.directions_bus_rounded, size: 18, color: Colors.white),
+                          label: Text(b.busId,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                          backgroundColor: b.busId == _busField.text.trim() ? Brand.navy : Brand.blue,
+                          side: BorderSide.none,
+                          shape: const StadiumBorder(),
+                          onPressed: () => follow(b.busId),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           // Arrival card above the navigation bar.
           Positioned(
             left: 16,
@@ -215,14 +303,16 @@ class LiveScreenState extends State<LiveScreen> {
               ),
               child: bus == null
                   ? Row(children: [
-                      if (_status != LiveStatus.offline)
+                      if (_status != LiveStatus.offline && !_busOffline)
                         const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
                       else
                         const Icon(Icons.wifi_off_rounded, color: Brand.bad),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          _status == LiveStatus.offline
+                          _busOffline
+                              ? s.t('busOffline')
+                              : _status == LiveStatus.offline
                               ? s.t('offline')
                               : _status == LiveStatus.connecting
                                   ? s.t('connecting')

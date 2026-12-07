@@ -9,10 +9,23 @@ const { Server } = require('socket.io');
 
 const PORT = process.env.PORT || 3000;
 const STALE_AFTER_MS = 5 * 60 * 1000; // forget buses silent for 5 minutes
+const LIVE_FOR_MS = 60 * 1000; // a bus counts as live if it sent a position in the last minute
+// Optional shared key that a phone must send to act as a bus. Leave empty for open testing.
+const BUS_KEY = (process.env.BUS_KEY || '').trim();
 
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/health', (_req, res) => res.json({ ok: true }));
+app.get('/health', (_req, res) => res.json({ ok: true, busKeyRequired: Boolean(BUS_KEY) }));
+
+// Buses that sent a position recently, newest first. Used by the app's live bus list.
+app.get('/api/buses', (_req, res) => {
+  const now = Date.now();
+  const buses = [...lastPositions.values()]
+    .filter((p) => now - p.ts < LIVE_FOR_MS)
+    .sort((a, b) => b.ts - a.ts);
+  res.set('Access-Control-Allow-Origin', '*');
+  res.json({ buses, now });
+});
 
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
@@ -42,11 +55,18 @@ io.on('connection', (socket) => {
     if (last) socket.emit('position', last);
   });
 
+  function keyOk(msg) {
+    if (!BUS_KEY) return true;
+    if (msg && msg.key === BUS_KEY) return true;
+    socket.emit('bus:error', 'wrong-key');
+    return false;
+  }
+
   // Bus phone sends its position.
   socket.on('bus:update', (msg) => {
     if (!msg || typeof msg !== 'object') return;
     const busId = cleanBusId(msg.busId);
-    if (!busId) return;
+    if (!busId || !keyOk(msg)) return;
     if (!isNum(msg.lat, -90, 90) || !isNum(msg.lng, -180, 180)) return;
 
     const position = {
@@ -60,6 +80,15 @@ io.on('connection', (socket) => {
     };
     lastPositions.set(busId, position);
     io.to('bus:' + busId).emit('position', position);
+  });
+
+  // Bus phone stops sharing: passengers see it go offline at once.
+  socket.on('bus:stop', (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const busId = cleanBusId(msg.busId);
+    if (!busId || !keyOk(msg)) return;
+    lastPositions.delete(busId);
+    io.to('bus:' + busId).emit('bus:offline', { busId });
   });
 });
 

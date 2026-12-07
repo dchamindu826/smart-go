@@ -3,10 +3,40 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'bus_mode_screen.dart';
 
 /// Guest profile with settings. Phone + OTP sign-in comes with the backend API.
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
+
+  Future<void> _editServer(BuildContext context) async {
+    final app = AppScope.of(context);
+    final s = app.s;
+    final field = TextEditingController(text: app.serverUrl);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.t('serverAddress')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(s.t('serverHelp')),
+          const SizedBox(height: 12),
+          TextField(
+            controller: field,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(hintText: 'https://smart-go-live.onrender.com'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(s.t('cancel'))),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(field.text), child: Text(s.t('save'))),
+        ],
+      ),
+    );
+    field.dispose();
+    if (saved != null) await app.setServerUrl(saved);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -73,6 +103,36 @@ class ProfileScreen extends StatelessWidget {
               title: Text(s.t('darkMode')),
               value: app.dark,
               onChanged: app.setDark,
+            ),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(s.t('testing'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.ink3)),
+        ),
+        SoftCard(
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            ListTile(
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(gradient: Brand.busGradient, borderRadius: BorderRadius.circular(12)),
+                child: const Icon(Icons.directions_bus_rounded, color: Colors.white),
+              ),
+              title: Text(s.t('shareAsBus'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(s.t('shareAsBusSub')),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BusModeScreen())),
+            ),
+            Divider(height: 1, color: p.line),
+            ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: Text(s.t('serverAddress')),
+              subtitle: Text(app.serverUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => _editServer(context),
             ),
           ]),
         ),

@@ -61,9 +61,15 @@ class LiveService {
 
   final _positions = StreamController<BusPosition>.broadcast();
   final _status = StreamController<LiveStatus>.broadcast();
+  final _offline = StreamController<String>.broadcast();
 
   Stream<BusPosition> get positions => _positions.stream;
   Stream<LiveStatus> get status => _status.stream;
+
+  /// Bus ids that stopped sharing their location.
+  Stream<String> get offline => _offline.stream;
+
+  String get serverUrl => _url;
 
   void connect() {
     if (_socket != null) return;
@@ -83,6 +89,10 @@ class LiveService {
       final pos = BusPosition.fromJson(data);
       if (pos != null && (_busId == null || pos.busId == _busId)) _positions.add(pos);
     });
+    socket.on('bus:offline', (data) {
+      final id = data is Map ? '${data['busId'] ?? ''}' : '';
+      if (id.isNotEmpty) _offline.add(id);
+    });
     socket.connect();
     _socket = socket;
   }
@@ -99,5 +109,6 @@ class LiveService {
     _socket = null;
     _positions.close();
     _status.close();
+    _offline.close();
   }
 }

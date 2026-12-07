@@ -7,6 +7,10 @@
 
 ## Live tracking server and web demo
 
+Put it online for free with Render: New → **Blueprint** → this repository (`render.yaml`).
+Optional environment variable `BUS_KEY`: when set, a phone must enter this key to act as a bus.
+`GET /api/buses` lists the buses that sent a position in the last minute.
+
 One phone acts as the bus and streams its GPS. Passengers open the web page, set where they are waiting, and watch the bus move on the road with its live speed and an estimated arrival time.
 
 ## Pages

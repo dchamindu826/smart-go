@@ -33,6 +33,22 @@ shows that phone moving. A phone's GPS only works on `https` pages, so use the t
 After the first run it is best to **commit the generated `android/` and `ios/` folders**.
 The workflows only create them when they are missing.
 
+## Test with three phones
+
+1. **Put the live server online** (once): [render.com](https://render.com) → New → **Blueprint** →
+   pick this repository. Render reads `render.yaml` and gives a link such as
+   `https://smart-go-live.onrender.com`. In the service's **Environment**, set `BUS_KEY`
+   to a secret word so strangers cannot act as a bus (leave it empty for open testing).
+   The free plan sleeps after 15 minutes without visitors; the first request wakes it in about a minute.
+2. **Install the app** on every phone (APK from Actions, or TestFlight).
+3. On every phone: **Me → Server address** → paste the Render link → Save.
+4. **Bus phone**: Me → **Share my location as a bus** → bus number `138`, the bus key →
+   **Start sharing**. Keep that screen open; it stays on while sharing.
+   (Or open `https://<render-link>/bus.html` in the phone's browser.)
+5. **Passenger phones**: **Live** tab → `138` appears under *Live now* → tap it.
+   The bus moves on the map with speed, distance and ETA. When the bus taps **Stop**,
+   passengers see that it stopped sharing.
+
 ## Builds on GitHub Actions
 
 ### Android APK – `.github/workflows/mobile-android.yml`

@@ -14,6 +14,8 @@
 
   <label for="busId">Route / bus ID</label>
   <input id="busId" value="138" autocomplete="off" maxlength="20">
+  <label for="busKey">Bus key <small>(only if the server asks for one)</small></label>
+  <input id="busKey" type="password" autocomplete="off" maxlength="64">
 
   <div class="row">
     <button id="startBtn" class="primary">Start tracking</button>
@@ -82,6 +84,7 @@
     const busId = busIdInput.value.trim();
     socket.emit('bus:update', {
       busId,
+      key: el('busKey').value.trim(),
       lat: latest.lat,
       lng: latest.lng,
       speed: latest.speed,
@@ -139,6 +142,7 @@
   });
 
   el('stopBtn').addEventListener('click', () => {
+    socket.emit('bus:stop', { busId: busIdInput.value.trim(), key: el('busKey').value.trim() });
     if (watchId != null) navigator.geolocation.clearWatch(watchId);
     clearInterval(sendTimer);
     watchId = null;
@@ -157,6 +161,9 @@
 
   socket.on('connect', () => { if (sendTimer) el('status').textContent = 'Tracking live'; });
   socket.on('disconnect', () => { if (sendTimer) el('status').textContent = 'Reconnecting…'; });
+  socket.on('bus:error', (code) => {
+    if (code === 'wrong-key') showError('The bus key is wrong. Ask the admin for the key.');
+  });
 }
 </script>
 </body>

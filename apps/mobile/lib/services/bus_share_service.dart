@@ -1,0 +1,128 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:geolocator/geolocator.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+import 'eta.dart';
+
+enum ShareStatus { idle, connecting, sharing, reconnecting, wrongKey }
+
+/// Turns this phone into a bus: reads GPS and sends 'bus:update' to the server every 2 s,
+/// the same messages that public/bus.html sends.
+class BusShareService {
+  BusShareService({required this.serverUrl, required this.busId, this.busKey = ''});
+
+  final String serverUrl;
+  final String busId;
+  final String busKey;
+
+  static const _sendEvery = Duration(seconds: 2);
+
+  io.Socket? _socket;
+  StreamSubscription<Position>? _gps;
+  Timer? _timer;
+  Position? _latest;
+  Position? _previous;
+  double? _heading;
+
+  int sent = 0;
+  double? speedMps;
+  double? accuracy;
+
+  final _changes = StreamController<ShareStatus>.broadcast();
+  Stream<ShareStatus> get changes => _changes.stream;
+  ShareStatus _status = ShareStatus.idle;
+  ShareStatus get status => _status;
+
+  void _set(ShareStatus s) {
+    _status = s;
+    if (!_changes.isClosed) _changes.add(s);
+  }
+
+  Future<void> start() async {
+    _set(ShareStatus.connecting);
+    final socket = io.io(
+      serverUrl,
+      io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableReconnection().build(),
+    );
+    socket.onConnect((_) => _set(_latest == null ? ShareStatus.connecting : ShareStatus.sharing));
+    socket.onDisconnect((_) {
+      if (_status != ShareStatus.idle) _set(ShareStatus.reconnecting);
+    });
+    socket.on('bus:error', (code) {
+      if (code == 'wrong-key') _set(ShareStatus.wrongKey);
+    });
+    socket.connect();
+    _socket = socket;
+
+    _gps = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 0),
+    ).listen(_onFix);
+    _timer = Timer.periodic(_sendEvery, (_) => _send());
+  }
+
+  void _onFix(Position fix) {
+    final prev = _previous;
+    double? speed = fix.speed >= 0 ? fix.speed : null;
+    double? heading = (fix.heading >= 0 && (fix.speed) > 1) ? fix.heading : null;
+    // Work out speed and heading from the previous fix when the phone does not give them.
+    if (prev != null) {
+      final d = distanceMetres(prev.latitude, prev.longitude, fix.latitude, fix.longitude);
+      final dt = fix.timestamp.difference(prev.timestamp).inMilliseconds / 1000;
+      if (speed == null && dt > 0) speed = d / dt;
+      if (heading == null && d > 5) heading = _bearing(prev, fix);
+    }
+    _heading = heading ?? _heading;
+    _previous = fix;
+    _latest = fix;
+    speedMps = speed;
+    accuracy = fix.accuracy;
+    if (_status == ShareStatus.connecting && (_socket?.connected ?? false)) _set(ShareStatus.sharing);
+  }
+
+  void _send() {
+    final fix = _latest;
+    final socket = _socket;
+    if (fix == null || socket == null || !socket.connected) return;
+    socket.emit('bus:update', {
+      'busId': busId,
+      'key': busKey,
+      'lat': fix.latitude,
+      'lng': fix.longitude,
+      if (speedMps != null) 'speed': speedMps!.clamp(0, 60),
+      if (_heading != null) 'heading': _heading,
+      'accuracy': fix.accuracy,
+    });
+    sent += 1;
+    if (_status == ShareStatus.connecting || _status == ShareStatus.reconnecting) _set(ShareStatus.sharing);
+    if (!_changes.isClosed) _changes.add(_status);
+  }
+
+  static double _bearing(Position a, Position b) {
+    double rad(double d) => d * math.pi / 180;
+    final y = math.sin(rad(b.longitude - a.longitude)) * math.cos(rad(b.latitude));
+    final x = math.cos(rad(a.latitude)) * math.sin(rad(b.latitude)) -
+        math.sin(rad(a.latitude)) * math.cos(rad(b.latitude)) * math.cos(rad(b.longitude - a.longitude));
+    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
+  }
+
+  Future<void> stop() async {
+    _timer?.cancel();
+    await _gps?.cancel();
+    final socket = _socket;
+    if (socket != null && socket.connected) socket.emit('bus:stop', {'busId': busId, 'key': busKey});
+    // Give the stop message a moment to leave before closing the connection.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    socket?.dispose();
+    _socket = null;
+    _set(ShareStatus.idle);
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _gps?.cancel();
+    _socket?.dispose();
+    _changes.close();
+  }
+}

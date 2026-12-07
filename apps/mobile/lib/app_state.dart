@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'config.dart';
 import 'i18n.dart';
 
 /// App-wide settings: language, theme and whether onboarding is done.
@@ -19,6 +20,38 @@ class AppState extends ChangeNotifier {
   bool get onboarded => _prefs.getBool('onboarded') ?? false;
 
   S get s => S(lang);
+
+  /// Live server address. Can be changed in the app (Me → Server address),
+  /// so a new tunnel link does not need a new build.
+  String get serverUrl {
+    final saved = (_prefs.getString('serverUrl') ?? '').trim();
+    return saved.isEmpty ? AppConfig.serverUrl : saved;
+  }
+
+  /// Key a phone must send to act as a bus, if the server asks for one.
+  String get busKey => _prefs.getString('busKey') ?? '';
+
+  /// Last bus number used in "Share as bus".
+  String get lastBusId => _prefs.getString('lastBusId') ?? AppConfig.defaultBusId;
+
+  Future<void> setServerUrl(String value) async {
+    var url = value.trim();
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    if (url.isNotEmpty && !url.startsWith('http')) url = 'https://$url';
+    await _prefs.setString('serverUrl', url);
+    notifyListeners();
+  }
+
+  Future<void> setBusKey(String value) async {
+    await _prefs.setString('busKey', value.trim());
+    notifyListeners();
+  }
+
+  Future<void> setLastBusId(String value) async {
+    await _prefs.setString('lastBusId', value.trim());
+  }
 
   Future<void> setLang(String value) async {
     await _prefs.setString('lang', value);
