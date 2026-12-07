@@ -1,0 +1,48 @@
+# Live Bus Tracker – Demo
+
+One phone acts as the bus and streams its GPS. Passengers open the web page, set where they are waiting, and watch the bus move on the road with its live speed and an estimated arrival time.
+
+## Pages
+
+| Page | Who opens it | What it does |
+|---|---|---|
+| `/bus.html` | The phone travelling as the bus | Sends GPS position, speed and heading every 2 seconds. Keeps the screen on. |
+| `/` | Passenger (phone or laptop) | Map with the moving bus icon, road route to your stop, speed, distance and ETA. |
+
+## Run it
+
+```bash
+npm install
+npm start          # http://localhost:3000
+```
+
+Phones only allow GPS on **https** links, so expose the server with a tunnel:
+
+```bash
+# Option A – Cloudflare (no account needed)
+cloudflared tunnel --url http://localhost:3000
+
+# Option B – ngrok
+ngrok http 3000
+```
+
+Use the https link it prints:
+
+- Friend's phone (the bus): `https://<your-link>/bus.html` → enter `138` → **Start tracking** → allow location.
+- You (passenger): `https://<your-link>/` → enter `138` → **Track** → tap the map where you are waiting (or **Use my location**).
+
+No phone handy? Tick **Simulate movement** on the bus page to test indoors.
+
+## How the ETA works
+
+1. The road route from the bus to your stop comes from the public OSRM router (`router.project-osrm.org`).
+2. While the bus is moving, ETA = road distance ÷ the bus's smoothed recent speed.
+3. When the bus is stopped (below about 11 km/h) the router's driving time is used, multiplied by 1.4 because buses are slower than cars.
+4. Between GPS updates the bus icon slides smoothly along, so it does not jump.
+
+## Notes for a real deployment
+
+- The OSRM demo server is fine for testing only. For production, host your own OSRM or Valhalla with the Sri Lanka OpenStreetMap extract.
+- OpenStreetMap's public tiles have a usage policy; use your own tile server or a paid provider at scale.
+- Positions are kept in memory only. Add a database (PostgreSQL + PostGIS) to keep history for learning travel times.
+- A browser tab stops sending GPS if the phone locks or the tab is closed. The real bus device (Teltonika etc.) replaces this phone later.

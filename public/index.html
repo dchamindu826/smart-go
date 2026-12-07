@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Bus Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="passenger">
+<div id="map" aria-label="Map showing the bus and your location"></div>
+
+<header class="topbar">
+  <form id="watchForm" class="watch">
+    <label for="watchId" class="sr-only">Route / bus ID</label>
+    <input id="watchId" value="138" autocomplete="off" maxlength="20" placeholder="Route, e.g. 138">
+    <button type="submit" class="primary">Track</button>
+  </form>
+  <button id="locateBtn" class="secondary" type="button">Use my location</button>
+</header>
+
+<section class="panel" aria-live="polite">
+  <div class="panel-head">
+    <span id="routeBadge" class="badge">138</span>
+    <div>
+      <p id="statusLine" class="status waiting">Waiting for the bus…</p>
+      <p id="hint" class="muted small">Tap the map or press “Use my location” to set where you are waiting.</p>
+    </div>
+  </div>
+  <div class="eta-row">
+    <div class="eta">
+      <span class="label">Arrives in</span>
+      <span id="eta" class="eta-value">–</span>
+    </div>
+    <div class="facts">
+      <div><span class="label">Bus speed</span><span id="speed">–</span></div>
+      <div><span class="label">Distance by road</span><span id="distance">–</span></div>
+      <div><span class="label">Last signal</span><span id="age">–</span></div>
+    </div>
+  </div>
+  <p class="brand">Powered by LUMI AI</p>
+</section>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+{
+  const ROUTE_REFRESH_MS = 8000;
+  const STALE_MS = 15000;
+  const SPEED_SMOOTHING = 0.25;   // weight of the newest speed reading
+  const MIN_MOVING_SPEED = 3;     // m/s; below this the bus counts as stopped
+  const BUS_VS_CAR_FACTOR = 1.4;  // buses are slower than the car times the router gives
+  const ARRIVED_M = 60;
+
+  const el = (id) => document.getElementById(id);
+  const socket = io();
+
+  const map = L.map('map', { zoomControl: false }).setView([6.8721, 79.8890], 14);
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  let busId = el('watchId').value.trim();
+  let busMarker = null;
+  let meMarker = null;
+  let routeLine = null;
+  let me = null;
+  let target = null;       // latest bus position from the server
+  let shown = null;        // position currently drawn (animated along road)
+  let animPath = null;     // [{ lat, lng }, ...] road polyline for current animation
+  let animCumDist = null;  // cumulative metres along animPath
+  let animStart = 0;
+  let animDuration = 2000;
+  let posSeq = 0;          // guards against out-of-order OSRM responses
+  let avgSpeed = null;
+  let road = null;         // { distance, duration } from the router
+  let lastRouteAt = 0;
+  let firstFit = true;
+
+  function busIcon(heading, label) {
+    const rot = Number.isFinite(heading) ? heading : 0;
+    return L.divIcon({
+      className: 'bus-icon',
+      iconSize: [48, 48],
+      iconAnchor: [24, 24],
+      html:
+        '<div class="bus-arrow" style="transform:rotate(' + rot + 'deg)">' +
+        '<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">' +
+        '<path d="M24 2 L31 12 L17 12 Z" fill="#1D4ED8"/>' +
+        '<circle cx="24" cy="26" r="15" fill="#1D4ED8" stroke="#fff" stroke-width="3"/></svg></div>' +
+        '<span class="bus-label"></span>'
+    });
+  }
+
+  function setBusLabel(text) {
+    const node = busMarker && busMarker.getElement() && busMarker.getElement().querySelector('.bus-label');
+    if (node) node.textContent = text;
+  }
+
+  function meIcon() {
+    return L.divIcon({ className: 'me-icon', iconSize: [22, 22], iconAnchor: [11, 11], html: '<span></span>' });
+  }
+
+  function setMe(latlng) {
+    me = { lat: latlng.lat, lng: latlng.lng };
+    if (!meMarker) meMarker = L.marker(latlng, { icon: meIcon(), title: 'You' }).addTo(map);
+    else meMarker.setLatLng(latlng);
+    el('hint').textContent = 'Your stop is set. Tap the map to move it.';
+    lastRouteAt = 0;
+    firstFit = true;
+    refreshRoute();
+  }
+
+  function bearing(a, b) {
+    const toRad = (d) => d * Math.PI / 180;
+    const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
+    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
+      Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function setArrowHeading(deg) {
+    if (!Number.isFinite(deg)) return;
+    const arrow = busMarker && busMarker.getElement() && busMarker.getElement().querySelector('.bus-arrow');
+    if (arrow) arrow.style.transform = 'rotate(' + deg + 'deg)';
+  }
+
+  function startPathAnimation(pts, duration) {
+    if (!pts || pts.length === 0) return;
+    if (pts.length === 1) {
+      animPath = null;
+      animCumDist = null;
+      shown = { lat: pts[0].lat, lng: pts[0].lng };
+      if (busMarker) busMarker.setLatLng([shown.lat, shown.lng]);
+      return;
+    }
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) {
+      cum.push(cum[i - 1] + straightDistance(pts[i - 1], pts[i]));
+    }
+    animPath = pts;
+    animCumDist = cum;
+    animStart = performance.now();
+    animDuration = duration;
+  }
+
+  // Smoothly slide the bus marker along the road polyline between server updates.
+  function animate(now) {
+    if (animPath && animCumDist && busMarker) {
+      const total = animCumDist[animCumDist.length - 1];
+      const t = Math.min(1, (now - animStart) / animDuration);
+      if (total <= 0.1 || t >= 1) {
+        const last = animPath[animPath.length - 1];
+        shown = { lat: last.lat, lng: last.lng };
+        busMarker.setLatLng([shown.lat, shown.lng]);
+        if (t >= 1) animPath = null;
+      } else {
+        const d = total * t;
+        let idx = 1;
+        while (idx < animCumDist.length - 1 && animCumDist[idx] < d) idx++;
+        const segLen = animCumDist[idx] - animCumDist[idx - 1];
+        const segT = segLen > 0 ? (d - animCumDist[idx - 1]) / segLen : 0;
+        const a = animPath[idx - 1];
+        const b = animPath[idx];
+        shown = {
+          lat: a.lat + (b.lat - a.lat) * segT,
+          lng: a.lng + (b.lng - a.lng) * segT
+        };
+        busMarker.setLatLng([shown.lat, shown.lng]);
+        if (segLen > 1) setArrowHeading(bearing(a, b));
+      }
+    }
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+
+  async function snapPoint(lat, lng) {
+    try {
+      const res = await fetch('https://router.project-osrm.org/nearest/v1/driving/' + lng + ',' + lat + '?number=1');
+      const data = await res.json();
+      if (data.waypoints && data.waypoints.length) {
+        const [sLng, sLat] = data.waypoints[0].location;
+        return { lat: sLat, lng: sLng };
+      }
+    } catch (_e) {}
+    return { lat, lng };
+  }
+
+  async function roadSegment(from, to) {
+    try {
+      const url = 'https://router.project-osrm.org/route/v1/driving/' +
+        from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat +
+        '?overview=full&geometries=geojson';
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.routes && data.routes.length) {
+        const coords = data.routes[0].geometry.coordinates.map(([lng, lat]) => ({ lat, lng }));
+        if (coords.length >= 2) return coords;
+      }
+    } catch (_e) {}
+    return [from, to];
+  }
+
+  async function onPosition(pos) {
+    if (pos.busId !== busId) return;
+    const seq = ++posSeq;
+    const prevTs = target ? target.ts : null;
+    target = pos;
+
+    if (Number.isFinite(pos.speed)) {
+      avgSpeed = avgSpeed == null ? pos.speed : avgSpeed + SPEED_SMOOTHING * (pos.speed - avgSpeed);
+    }
+
+    if (!busMarker) {
+      const snapped = await snapPoint(pos.lat, pos.lng);
+      if (seq !== posSeq) return;
+      shown = snapped;
+      busMarker = L.marker([snapped.lat, snapped.lng], { icon: busIcon(pos.heading), zIndexOffset: 1000 }).addTo(map);
+      setBusLabel(busId);
+      if (!me) map.setView([snapped.lat, snapped.lng], 16);
+    } else {
+      const from = shown ? { lat: shown.lat, lng: shown.lng } : { lat: pos.lat, lng: pos.lng };
+      const dist = straightDistance(from, pos);
+      const duration = prevTs ? Math.min(Math.max(pos.ts - prevTs, 500), 4000) : 2000;
+      if (dist < 3) {
+        setArrowHeading(pos.heading);
+      } else {
+        const pts = await roadSegment(from, { lat: pos.lat, lng: pos.lng });
+        if (seq !== posSeq) return;
+        startPathAnimation(pts, duration);
+      }
+    }
+
+    if (Date.now() - lastRouteAt > ROUTE_REFRESH_MS) refreshRoute();
+    render();
+  }
+
+  async function refreshRoute() {
+    if (!me || !target) return;
+    lastRouteAt = Date.now();
+    const url = 'https://router.project-osrm.org/route/v1/driving/' +
+      target.lng + ',' + target.lat + ';' + me.lng + ',' + me.lat +
+      '?overview=full&geometries=geojson';
+    try {
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!data.routes || !data.routes.length) return;
+      const r = data.routes[0];
+      road = { distance: r.distance, duration: r.duration };
+      const coords = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+      if (!routeLine) routeLine = L.polyline(coords, { color: '#1D4ED8', weight: 6, opacity: 0.55 }).addTo(map);
+      else routeLine.setLatLngs(coords);
+      if (firstFit) {
+        map.fitBounds(routeLine.getBounds(), { padding: [60, 60] });
+        firstFit = false;
+      }
+      render();
+    } catch (_e) {
+      // Router unreachable: fall back to straight-line distance in render().
+      road = null;
+      render();
+    }
+  }
+
+  function straightDistance(a, b) {
+    return map.distance([a.lat, a.lng], [b.lat, b.lng]);
+  }
+
+  function formatDuration(sec) {
+    if (sec < 60) return 'Under 1 min';
+    const min = Math.round(sec / 60);
+    if (min < 60) return min + ' min';
+    return Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+  }
+
+  function formatDistance(m) {
+    return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km';
+  }
+
+  function render() {
+    el('routeBadge').textContent = busId || '–';
+    if (!target) {
+      el('statusLine').textContent = 'Waiting for bus ' + busId + '…';
+      el('statusLine').className = 'status waiting';
+      return;
+    }
+    const age = Date.now() - target.ts;
+    el('age').textContent = age < 5000 ? 'Just now' : Math.round(age / 1000) + ' s ago';
+    el('speed').textContent = avgSpeed != null ? Math.round(avgSpeed * 3.6) + ' km/h' : '–';
+
+    if (age > STALE_MS) {
+      el('statusLine').textContent = 'Signal lost – showing last known position';
+      el('statusLine').className = 'status stale';
+    } else {
+      el('statusLine').textContent = 'Live';
+      el('statusLine').className = 'status live';
+    }
+
+    if (!me) { el('eta').textContent = '–'; el('distance').textContent = '–'; return; }
+
+    const distance = road ? road.distance : straightDistance(target, me);
+    el('distance').textContent = formatDistance(distance) + (road ? '' : ' (straight line)');
+
+    if (distance < ARRIVED_M) { el('eta').textContent = 'Arriving'; return; }
+
+    // Moving: use the bus's own recent speed. Stopped or unknown: use the router's time, slowed for a bus.
+    let etaSec;
+    if (avgSpeed != null && avgSpeed >= MIN_MOVING_SPEED) etaSec = distance / avgSpeed;
+    else if (road) etaSec = road.duration * BUS_VS_CAR_FACTOR;
+    else etaSec = distance / 5;
+    el('eta').textContent = formatDuration(etaSec);
+  }
+
+  function watch(id) {
+    busId = id;
+    posSeq++;
+    target = null; shown = null; animPath = null; animCumDist = null; avgSpeed = null; road = null;
+    if (busMarker) { map.removeLayer(busMarker); busMarker = null; }
+    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+    firstFit = true;
+    socket.emit('watch', busId);
+    render();
+  }
+
+  el('watchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = el('watchId').value.trim();
+    if (id) watch(id);
+  });
+
+  el('locateBtn').addEventListener('click', () => {
+    if (!('geolocation' in navigator)) { el('hint').textContent = 'No GPS here. Tap the map instead.'; return; }
+    el('hint').textContent = 'Finding your location…';
+    navigator.geolocation.getCurrentPosition(
+      (p) => { setMe({ lat: p.coords.latitude, lng: p.coords.longitude }); map.setView([p.coords.latitude, p.coords.longitude], 16); },
+      () => { el('hint').textContent = 'Location not allowed. Tap the map to set where you are.'; },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+
+  map.on('click', (e) => setMe(e.latlng));
+
+  socket.on('position', onPosition);
+  socket.on('connect', () => socket.emit('watch', busId));
+  setInterval(render, 1000);
+  render();
+}
+</script>
+</body>
+</html>

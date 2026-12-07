@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Device</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="device">
+<main class="device-card">
+  <p class="brand">Powered by LUMI AI</p>
+  <h1>Bus device</h1>
+  <p class="muted">Keep this page open on the phone in the bus. The screen stays on while tracking.</p>
+
+  <label for="busId">Route / bus ID</label>
+  <input id="busId" value="138" autocomplete="off" maxlength="20">
+
+  <div class="row">
+    <button id="startBtn" class="primary">Start tracking</button>
+    <button id="stopBtn" class="secondary" disabled>Stop</button>
+  </div>
+
+  <section class="stats" aria-live="polite">
+    <div><span class="label">Status</span><span id="status">Not tracking</span></div>
+    <div><span class="label">Speed</span><span id="speed">–</span></div>
+    <div><span class="label">GPS accuracy</span><span id="accuracy">–</span></div>
+    <div><span class="label">Updates sent</span><span id="sent">0</span></div>
+  </section>
+  <p id="error" class="error" hidden></p>
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+{
+  const SEND_INTERVAL_MS = 2000;
+  const socket = io();
+
+  const el = (id) => document.getElementById(id);
+  const busIdInput = el('busId');
+  let watchId = null;
+  let sendTimer = null;
+  let wakeLock = null;
+  let latest = null;   // latest fix to send
+  let prev = null;     // previous fix, used when the phone does not report speed or heading
+  let sent = 0;
+
+  const toRad = (d) => d * Math.PI / 180;
+  const toDeg = (r) => r * 180 / Math.PI;
+
+  function distanceM(a, b) {
+    const R = 6371000;
+    const dLat = toRad(b.lat - a.lat);
+    const dLng = toRad(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function bearing(a, b) {
+    const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
+    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
+      Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
+    return (toDeg(Math.atan2(y, x)) + 360) % 360;
+  }
+
+  function onFix(fix) {
+    // Fill in speed and heading from the previous fix when the phone leaves them empty.
+    if (prev) {
+      const d = distanceM(prev, fix);
+      const dt = (fix.time - prev.time) / 1000;
+      if (fix.speed == null && dt > 0) fix.speed = d / dt;
+      if (fix.heading == null && d > 5) fix.heading = bearing(prev, fix);
+    }
+    if (fix.heading == null && latest) fix.heading = latest.heading;
+    prev = fix;
+    latest = fix;
+    el('speed').textContent = fix.speed != null ? (fix.speed * 3.6).toFixed(1) + ' km/h' : '–';
+    el('accuracy').textContent = fix.accuracy != null ? '± ' + Math.round(fix.accuracy) + ' m' : '–';
+  }
+
+  function send() {
+    if (!latest) return;
+    const busId = busIdInput.value.trim();
+    socket.emit('bus:update', {
+      busId,
+      lat: latest.lat,
+      lng: latest.lng,
+      speed: latest.speed,
+      heading: latest.heading,
+      accuracy: latest.accuracy
+    });
+    sent += 1;
+    el('sent').textContent = String(sent);
+  }
+
+  function startGps() {
+    if (!('geolocation' in navigator)) {
+      showError('This browser has no GPS access.');
+      return false;
+    }
+    watchId = navigator.geolocation.watchPosition(
+      (p) => onFix({
+        lat: p.coords.latitude,
+        lng: p.coords.longitude,
+        speed: p.coords.speed,
+        heading: Number.isFinite(p.coords.heading) ? p.coords.heading : null,
+        accuracy: p.coords.accuracy,
+        time: p.timestamp
+      }),
+      (err) => showError('GPS error: ' + err.message + '. Allow location access and use an https link.'),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+    );
+    return true;
+  }
+
+  async function keepScreenOn() {
+    try {
+      if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    } catch (_e) { /* not supported or refused; tracking still works while the screen is on */ }
+  }
+
+  function showError(text) {
+    const e = el('error');
+    e.textContent = text;
+    e.hidden = false;
+  }
+
+  el('startBtn').addEventListener('click', async () => {
+    if (!busIdInput.value.trim()) { showError('Enter a route or bus ID.'); return; }
+    el('error').hidden = true;
+    prev = null;
+    latest = null;
+    if (!startGps()) return;
+    sendTimer = setInterval(send, SEND_INTERVAL_MS);
+    await keepScreenOn();
+    el('status').textContent = 'Tracking live';
+    el('startBtn').disabled = true;
+    el('stopBtn').disabled = false;
+    busIdInput.disabled = true;
+  });
+
+  el('stopBtn').addEventListener('click', () => {
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    clearInterval(sendTimer);
+    watchId = null;
+    sendTimer = null;
+    if (wakeLock) wakeLock.release().catch(() => {});
+    el('status').textContent = 'Stopped';
+    el('startBtn').disabled = false;
+    el('stopBtn').disabled = true;
+    busIdInput.disabled = false;
+  });
+
+  // The wake lock is dropped when the tab is hidden; take it again on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && sendTimer) keepScreenOn();
+  });
+
+  socket.on('connect', () => { if (sendTimer) el('status').textContent = 'Tracking live'; });
+  socket.on('disconnect', () => { if (sendTimer) el('status').textContent = 'Reconnecting…'; });
+}
+</script>
+</body>
+</html>
