@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../data/sample_data.dart';
 import '../services/my_location.dart';
+import '../services/saved.dart';
 import '../services/trips.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -133,6 +134,9 @@ class TimetableScreenState extends State<TimetableScreen> {
     final nowMin = now.hour * 60 + now.minute;
     final after = _leaving == null ? nowMin : _leaving!.hour * 60 + _leaving!.minute;
     final trips = findTrips(from: _from, to: _to, mode: _mode, after: after);
+    final app = AppScope.of(context);
+    final fav = Favourite(_from, _to);
+    final saved = app.isFavourite(fav);
 
     final header = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -141,7 +145,27 @@ class TimetableScreenState extends State<TimetableScreen> {
         const LangToggle(),
       ]),
       const SizedBox(height: 6),
-      Text(s.t('timetableSub'), style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 14)),
+      Row(children: [
+        Expanded(
+          child: Text(s.t('timetableSub'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 14)),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+          ),
+          child: Text(
+            '${s.t('today')} · ${s.t(DateTime.now().weekday >= DateTime.saturday ? 'weekend' : 'weekday')}',
+            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ]),
     ]);
 
     final routeCard = Container(
@@ -183,10 +207,46 @@ class TimetableScreenState extends State<TimetableScreen> {
             ),
           ]),
         ),
-        IconButton(
-          tooltip: s.t('swap'),
-          onPressed: _to == null ? null : _swap,
-          icon: const Icon(Icons.swap_vert_rounded),
+        Column(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            tooltip: s.t('swap'),
+            onPressed: _to == null ? null : _swap,
+            icon: const Icon(Icons.swap_vert_rounded),
+          ),
+          IconButton(
+            tooltip: s.t(saved ? 'removeFavourite' : 'saveFavourite'),
+            onPressed: () async {
+              await app.toggleFavourite(fav);
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(s.t(saved ? 'favouriteRemoved' : 'favouriteSaved'))));
+            },
+            icon: Icon(saved ? Icons.star_rounded : Icons.star_outline_rounded,
+                color: saved ? const Color(0xFFF2B01E) : p.ink3),
+          ),
+        ]),
+      ]),
+    );
+
+    // How much live data the times are learned from (sample figures until the backend is connected).
+    final learnedTrips = 600 + (trips.length * 37 + _from.key.length * 53) % 900;
+    final infoCard = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Brand.cyan.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Brand.cyan.withValues(alpha: 0.25)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.auto_awesome_rounded, color: p.brandText, size: 22),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(s.t('learnedTitle'), style: TextStyle(fontWeight: FontWeight.w700, color: p.brandText, fontSize: 14)),
+            const SizedBox(height: 2),
+            Text(s.learnedFrom(learnedTrips), style: TextStyle(color: p.ink2, fontSize: 13)),
+          ]),
         ),
       ]),
     );
@@ -232,6 +292,8 @@ class TimetableScreenState extends State<TimetableScreen> {
         routeCard,
         const SizedBox(height: 14),
         controls,
+        const SizedBox(height: 12),
+        infoCard,
         const SizedBox(height: 16),
         timeRow,
         const SizedBox(height: 8),
@@ -243,6 +305,7 @@ class TimetableScreenState extends State<TimetableScreen> {
               padding: const EdgeInsets.only(bottom: 10),
               child: _TripCard(
                 trip: trip,
+                isNext: identical(trip, trips.first),
                 nowMin: nowMin,
                 open: _open == trip.id,
                 onTap: () => setState(() => _open = _open == trip.id ? null : trip.id),
@@ -337,19 +400,29 @@ class TimetableScreenState extends State<TimetableScreen> {
 
 /// One departure. Tap to see every stop on the way and, for buses, track it live.
 class _TripCard extends StatelessWidget {
-  const _TripCard({required this.trip, required this.nowMin, required this.open, required this.onTap});
+  const _TripCard({
+    required this.trip,
+    required this.isNext,
+    required this.nowMin,
+    required this.open,
+    required this.onTap,
+  });
 
   final Trip trip;
+  final bool isNext;
   final int nowMin;
   final bool open;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final s = AppScope.of(context).s;
+    final app = AppScope.of(context);
+    final s = app.s;
     final si = s.isSi;
     final p = Palette.of(context);
     final accent = trip.isTrain ? p.trainText : p.brandText;
+    final alert = alertFor(trip);
+    final hasAlert = app.hasAlert(alert.id);
     final wait = trip.leaves - nowMin;
     final statusColor = trip.usualDelay == 0
         ? Brand.ok
@@ -419,8 +492,21 @@ class _TripCard extends StatelessWidget {
             ]),
             const SizedBox(height: 10),
             Row(children: [
-              Chip2(status, color: statusColor),
+              if (isNext) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(999)),
+                  child: Text(s.t('next'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(child: Chip2(status, color: statusColor)),
               const Spacer(),
+              if (hasAlert) ...[
+                Icon(Icons.notifications_active_rounded, size: 18, color: p.brandText),
+                const SizedBox(width: 4),
+              ],
               Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: p.ink3),
             ]),
             if (open) ...[
@@ -429,19 +515,41 @@ class _TripCard extends StatelessWidget {
               const SizedBox(height: 8),
               for (var i = 0; i < trip.stops.length; i++)
                 _stopRow(context, trip.stops[i], first: i == 0, last: i == trip.stops.length - 1, accent: accent),
-              if (!trip.isTrain) ...[
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    backgroundColor: Brand.blue,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () async {
+                      await app.toggleAlert(alert);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(s.t(hasAlert ? 'alertRemoved' : 'alertSaved'))));
+                    },
+                    icon: Icon(hasAlert ? Icons.notifications_off_outlined : Icons.notifications_active_outlined),
+                    label: Text(s.t(hasAlert ? 'alertOff' : 'alertMe'), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  onPressed: () => ShellNav.of(context).open(1, busId: trip.code),
-                  icon: const Icon(Icons.map_outlined),
-                  label: Text(s.t('trackLive')),
                 ),
-              ],
+                if (!trip.isTrain) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(46),
+                        backgroundColor: Brand.blue,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: () => ShellNav.of(context).open(1, busId: trip.code),
+                      icon: const Icon(Icons.map_outlined),
+                      label: Text(s.t('trackLive'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                ],
+              ]),
             ],
           ]),
         ),

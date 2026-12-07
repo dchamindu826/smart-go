@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
 import 'i18n.dart';
+import 'services/saved.dart';
 
 /// App-wide settings: language, theme and whether onboarding is done.
 class AppState extends ChangeNotifier {
@@ -60,6 +61,54 @@ class AppState extends ChangeNotifier {
 
   Future<void> setDark(bool value) async {
     await _prefs.setBool('dark', value);
+    notifyListeners();
+  }
+
+  late final SavedStore _saved = SavedStore(_prefs);
+
+  /// Saved trips (Me → Favourite trips).
+  List<Favourite> get favourites => _saved.favourites;
+
+  bool isFavourite(Favourite f) => favourites.any((x) => x.key == f.key);
+
+  /// Adds the trip, or removes it when it is already saved.
+  Future<void> toggleFavourite(Favourite f) async {
+    final list = favourites;
+    final i = list.indexWhere((x) => x.key == f.key);
+    if (i >= 0) {
+      list.removeAt(i);
+    } else {
+      list.insert(0, f);
+    }
+    await _saved.setFavourites(list);
+    notifyListeners();
+  }
+
+  /// Departure reminders (Me → My alerts).
+  List<TripAlert> get alerts => _saved.alerts;
+
+  bool hasAlert(String id) => alerts.any((a) => a.id == id);
+
+  /// Adds the alert, or removes it when it already exists.
+  Future<void> toggleAlert(TripAlert alert) async {
+    final list = alerts;
+    final i = list.indexWhere((a) => a.id == alert.id);
+    if (i >= 0) {
+      list.removeAt(i);
+    } else {
+      list.insert(0, alert);
+    }
+    await _saved.setAlerts(list);
+    notifyListeners();
+  }
+
+  Future<void> setAlertOn(String id, bool on) async {
+    await _saved.setAlerts([for (final a in alerts) a.id == id ? a.copyWith(on: on) : a]);
+    notifyListeners();
+  }
+
+  Future<void> removeAlert(String id) async {
+    await _saved.setAlerts([for (final a in alerts) if (a.id != id) a]);
     notifyListeners();
   }
 

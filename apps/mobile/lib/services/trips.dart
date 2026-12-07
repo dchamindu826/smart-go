@@ -16,6 +16,18 @@ class Where {
 
   bool get isDistrict => districtId != null;
 
+  /// Short text for saving, e.g. "p:nugegoda" or "d:galle".
+  String get key => isDistrict ? 'd:$districtId' : 'p:$placeId';
+
+  /// Reads [key] back; null for unknown or old values.
+  static Where? parse(String? key) {
+    if (key == null || key.length < 3) return null;
+    final id = key.substring(2);
+    if (key.startsWith('p:') && places.any((p) => p.id == id)) return Where.place(id);
+    if (key.startsWith('d:') && districts.any((d) => d.id == id)) return Where.district(id);
+    return null;
+  }
+
   Set<String> get placeIds => isDistrict
       ? {for (final p in places) if (p.district == districtId) p.id}
       : {placeId!};

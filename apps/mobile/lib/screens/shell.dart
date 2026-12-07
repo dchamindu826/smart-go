@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../data/sample_data.dart';
+import '../services/saved.dart';
 import '../services/trips.dart';
 import '../theme.dart';
 import 'home_screen.dart';
@@ -35,6 +38,49 @@ class _AppShellState extends State<AppShell> {
   int _tab = 0;
   final _liveKey = GlobalKey<LiveScreenState>();
   final _timetableKey = GlobalKey<TimetableScreenState>();
+  Timer? _alertTimer;
+
+  /// Alerts already shown, with the day, so each one shows once a day.
+  final _shown = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _alertTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkAlerts());
+  }
+
+  @override
+  void dispose() {
+    _alertTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Shows a reminder in the app when a saved departure is [TripAlert.before] minutes away.
+  void _checkAlerts() {
+    if (!mounted) return;
+    final app = AppScope.of(context);
+    final s = app.s;
+    final si = s.isSi;
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    for (final a in app.alerts) {
+      if (!a.on) continue;
+      final wait = (a.leaves - nowMin) % (24 * 60);
+      if (wait > TripAlert.before) continue;
+      final key = '${a.id}-${now.year}-${now.month}-${now.day}';
+      if (!_shown.add(key)) continue;
+      final where = placeById(a.place).name.of(si);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 12),
+        behavior: SnackBarBehavior.floating,
+        content: Text('${a.label(si)} · ${s.towards(placeById(a.towards).name.of(si))}\n'
+            '$where ${clock(a.leaves)} · ${s.minutes(wait)}'),
+        action: a.train
+            ? null
+            : SnackBarAction(label: s.t('track'), onPressed: () => _open(1, busId: a.code)),
+      ));
+    }
+  }
 
   void _open(int tab, {String? busId, (Where, Where?, TripMode)? timetable}) {
     setState(() => _tab = tab);
