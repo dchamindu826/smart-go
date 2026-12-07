@@ -30,10 +30,14 @@ class SmartGoApp extends StatelessWidget {
           darkTheme: buildTheme(dark: true, lang: state.lang),
           themeMode: state.dark ? ThemeMode.dark : ThemeMode.light,
           // Follow the phone's text size, but not so far that screens break.
+          // Abhaya Libre draws Sinhala letters smaller than Latin ones at the same size,
+          // so Sinhala mode is scaled up to read the same.
           builder: (context, child) {
             final mq = MediaQuery.of(context);
+            final phone = mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15).scale(100) / 100;
+            final factor = phone * (state.lang == 'si' ? 1.18 : 1.0);
             return MediaQuery(
-              data: mq.copyWith(textScaler: mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15)),
+              data: mq.copyWith(textScaler: TextScaler.linear(factor)),
               child: child!,
             );
           },

@@ -44,6 +44,7 @@ class LiveScreenState extends State<LiveScreen> {
   double? _smoothSpeed;
   LatLng? _me;
   bool _centredOnce = false;
+  bool _centredOnMe = false;
 
   @override
   void initState() {
@@ -99,7 +100,18 @@ class LiveScreenState extends State<LiveScreen> {
     _meSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10),
     ).listen((pos) {
-      if (mounted) setState(() => _me = LatLng(pos.latitude, pos.longitude));
+      if (!mounted) return;
+      final me = LatLng(pos.latitude, pos.longitude);
+      setState(() => _me = me);
+      // Start the map where the passenger is, until a bus is found.
+      if (!_centredOnMe && _bus == null) {
+        _centredOnMe = true;
+        try {
+          _map.move(me, 15);
+        } catch (_) {
+          // The map is not on screen yet; it will start at the default place.
+        }
+      }
     });
   }
 
@@ -257,7 +269,8 @@ class LiveScreenState extends State<LiveScreen> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: [
-                    Container(
+                    if (_status != LiveStatus.offline)
+                      Container(
                       alignment: Alignment.center,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       margin: const EdgeInsets.only(right: 8),
@@ -309,17 +322,29 @@ class LiveScreenState extends State<LiveScreen> {
                         const Icon(Icons.wifi_off_rounded, color: Brand.bad),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Text(
-                          _busOffline
-                              ? s.t('busOffline')
-                              : _status == LiveStatus.offline
-                              ? s.t('offline')
-                              : _status == LiveStatus.connecting
-                                  ? s.t('connecting')
-                                  : s.t('waiting'),
-                          style: TextStyle(fontSize: 16, color: p.ink2),
-                        ),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(
+                            _busOffline
+                                ? s.t('busOffline')
+                                : _status == LiveStatus.offline
+                                    ? s.t('offline')
+                                    : _status == LiveStatus.connecting
+                                        ? s.t('connecting')
+                                        : s.t('waiting'),
+                            style: TextStyle(fontSize: 16, color: p.ink2),
+                          ),
+                          if (_status == LiveStatus.offline)
+                            Text(AppScope.of(context).serverUrl,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: p.ink3)),
+                        ]),
                       ),
+                      if (_status == LiveStatus.offline)
+                        TextButton(
+                          onPressed: () => editServerAddress(context),
+                          child: Text(s.t('setServer')),
+                        ),
                     ])
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [

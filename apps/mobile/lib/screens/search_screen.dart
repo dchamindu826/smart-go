@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../services/buses_api.dart';
 import '../services/smart_search.dart';
+import '../services/trips.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -18,9 +19,12 @@ class PickBus extends SearchPick {
   final String number;
 }
 
-class PickTrain extends SearchPick {
-  const PickTrain(this.lineId);
-  final String lineId;
+/// Open the timetable for a place, district or trip.
+class PickTimetable extends SearchPick {
+  const PickTimetable(this.from, {this.to, this.mode = TripMode.all});
+  final Where from;
+  final Where? to;
+  final TripMode mode;
 }
 
 /// Full-screen smart search: bus numbers, places, stations and trips like "Nugegoda to Pettah".
@@ -119,8 +123,18 @@ class _SearchScreenState extends State<SearchScreen> {
       if (r.isTrip) {
         children.add(Padding(
           padding: const EdgeInsets.fromLTRB(4, 16, 4, 0),
-          child: Text('${r.from!.of(si)} → ${r.to!.of(si)}',
-              style: headingStyle(s.lang, size: 18, color: p.brandText)),
+          child: Row(children: [
+            Expanded(
+              child: Text('${r.from!.name.of(si)} → ${r.to!.name.of(si)}',
+                  style: headingStyle(s.lang, size: 18, color: p.brandText)),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => Navigator.of(context)
+                  .pop(PickTimetable(Where.place(r.from!.id), to: Where.place(r.to!.id))),
+              icon: const Icon(Icons.schedule_rounded, size: 18),
+              label: Text(s.t('timetable')),
+            ),
+          ]),
         ));
       }
       if (r.buses.isNotEmpty || r.liveOnly.isNotEmpty) {
@@ -129,7 +143,7 @@ class _SearchScreenState extends State<SearchScreen> {
           children.add(busTile(id, s.t('liveNow'), ''));
         }
         for (final b in r.buses) {
-          children.add(busTile(b.number, b.title(si), b.via.map((n) => n.of(si)).join(' · ')));
+          children.add(busTile(b.number, b.title(si), b.via.map((n) => n.name.of(si)).join(' · ')));
         }
       }
       if (r.trains.isNotEmpty) {
@@ -138,7 +152,7 @@ class _SearchScreenState extends State<SearchScreen> {
           children.add(Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: SoftCard(
-              onTap: () => Navigator.of(context).pop(PickTrain(l.id)),
+              onTap: () => Navigator.of(context).pop(PickTimetable(Where.place(l.from.id), mode: TripMode.train)),
               child: Row(children: [
                 const RouteBadge('', train: true, width: 52, height: 42),
                 const SizedBox(width: 12),
@@ -154,6 +168,19 @@ class _SearchScreenState extends State<SearchScreen> {
           ));
         }
       }
+      if (r.districts.isNotEmpty) {
+        children.add(section(s.t('districts')));
+        for (final d in r.districts) {
+          children.add(ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            leading: Icon(Icons.map_outlined, color: p.brandText),
+            title: Text(d.name.of(si), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            subtitle: Text(s.t('districtSub'), style: TextStyle(color: p.ink3)),
+            trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
+            onTap: () => Navigator.of(context).pop(PickTimetable(Where.district(d.id))),
+          ));
+        }
+      }
       if (r.places.isNotEmpty) {
         children.add(section(s.t('places')));
         for (final place in r.places) {
@@ -163,7 +190,8 @@ class _SearchScreenState extends State<SearchScreen> {
                 color: place.station ? p.trainText : p.brandText),
             title: Text(place.name.of(si), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             subtitle: Text(s.t(place.station ? 'stationSub' : 'placeSub'), style: TextStyle(color: p.ink3)),
-            onTap: () => _fill(place.name.of(si)),
+            trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
+            onTap: () => Navigator.of(context).pop(PickTimetable(Where.place(place.id))),
           ));
         }
       }

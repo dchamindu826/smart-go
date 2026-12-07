@@ -137,7 +137,14 @@ class LangToggle extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
           ),
           child: Text(label,
-              style: TextStyle(color: on ? Brand.blue : Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+              style: TextStyle(
+                color: on ? Brand.blue : Colors.white,
+                fontWeight: FontWeight.w700,
+                // The Sinhala label uses Abhaya Libre, which needs a bigger size to match "EN".
+                fontFamily: id == 'si' ? Fonts.sinhala : null,
+                fontSize: id == 'si' ? 16 : 14,
+                height: 1.1,
+              )),
         ),
       );
     }
@@ -172,4 +179,34 @@ class Chip2 extends StatelessWidget {
       child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12)),
     );
   }
+}
+
+/// Dialog to set the live server address (Me → Server address, and the Live tab when offline).
+Future<void> editServerAddress(BuildContext context) async {
+  final app = AppScope.of(context);
+  final s = app.s;
+  final field = TextEditingController(text: app.serverUrl);
+  final saved = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(s.t('serverAddress')),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(s.t('serverHelp')),
+        const SizedBox(height: 12),
+        TextField(
+          controller: field,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: const InputDecoration(hintText: 'https://your-server.lk'),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(s.t('cancel'))),
+        FilledButton(onPressed: () => Navigator.of(ctx).pop(field.text), child: Text(s.t('save'))),
+      ],
+    ),
+  );
+  field.dispose();
+  if (saved != null) await app.setServerUrl(saved);
 }

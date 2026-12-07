@@ -110,7 +110,7 @@ TextStyle headingStyle(String lang, {double size = 22, Color? color, FontWeight 
   return TextStyle(
     fontFamily: si ? Fonts.sinhala : Fonts.heading,
     fontFamilyFallback: const [Fonts.sinhala],
-    fontSize: si ? size + 2 : size,
+    fontSize: size,
     fontWeight: weight,
     color: color,
     height: 1.25,

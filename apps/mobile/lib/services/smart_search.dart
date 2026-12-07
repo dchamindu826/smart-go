@@ -8,6 +8,7 @@ class SearchResults {
     this.buses = const [],
     this.trains = const [],
     this.places = const [],
+    this.districts = const [],
     this.liveOnly = const [],
     this.from,
     this.to,
@@ -16,16 +17,17 @@ class SearchResults {
   final List<BusRoute> buses;
   final List<TrainLine> trains;
   final List<Place> places;
+  final List<District> districts;
 
   /// Buses sharing live right now that are not in the route list yet.
   final List<String> liveOnly;
 
   /// Set when the query reads like a trip, e.g. "nugegoda to pettah".
-  final Name? from;
-  final Name? to;
+  final Place? from;
+  final Place? to;
 
   bool get isTrip => from != null && to != null;
-  bool get isEmpty => buses.isEmpty && trains.isEmpty && places.isEmpty && liveOnly.isEmpty;
+  bool get isEmpty => buses.isEmpty && trains.isEmpty && places.isEmpty && districts.isEmpty && liveOnly.isEmpty;
 }
 
 /// Smart search over bus numbers, places, stations and train lines, in English or Sinhala.
@@ -41,12 +43,12 @@ SearchResults smartSearch(String query, {Set<String> liveBusIds = const {}}) {
   if (trip != null) {
     final from = _bestPlace(trip.$1);
     final to = _bestPlace(trip.$2);
-    if (from != null && to != null && from.en != to.en) {
+    if (from != null && to != null && from.id != to.id) {
       return SearchResults(
         from: from,
         to: to,
-        buses: busRoutes.where((r) => routeServes(r, from) && routeServes(r, to)).toList(),
-        trains: trainLines.where((l) => lineServes(l, from) && lineServes(l, to)).toList(),
+        buses: busRoutes.where((r) => r.serves(from.id) && r.serves(to.id)).toList(),
+        trains: trainLines.where((l) => l.serves(from.id) && l.serves(to.id)).toList(),
       );
     }
   }
@@ -58,7 +60,7 @@ SearchResults smartSearch(String query, {Set<String> liveBusIds = const {}}) {
   for (final r in busRoutes) {
     final score = _allTokens(tokens, (t) {
       final n = _numberScore(t, r.number);
-      return math.max(n, _bestName(t, [r.from, r.to, ...r.via]));
+      return math.max(n, _bestName(t, [for (final s in r.stops) placeById(s.place).name]));
     });
     if (score > 0) buses.add((r, score + (liveBusIds.contains(r.number) ? 5 : 0)));
   }
@@ -66,7 +68,7 @@ SearchResults smartSearch(String query, {Set<String> liveBusIds = const {}}) {
 
   final trains = <(TrainLine, double)>[];
   for (final l in trainLines) {
-    final score = _allTokens(tokens, (t) => _bestName(t, [l.name, l.from, l.to, ...l.via]));
+    final score = _allTokens(tokens, (t) => _bestName(t, [l.name, for (final s in l.stops) placeById(s.place).name]));
     if (score > 0) trains.add((l, score));
   }
   trains.sort((a, b) => b.$2.compareTo(a.$2));
@@ -78,6 +80,13 @@ SearchResults smartSearch(String query, {Set<String> liveBusIds = const {}}) {
   }
   places.sort((a, b) => b.$2.compareTo(a.$2));
 
+  final dists = <(District, double)>[];
+  for (final d in districts) {
+    final score = _allTokens(tokens, (t) => _bestName(t, [d.name]));
+    if (score > 0) dists.add((d, score));
+  }
+  dists.sort((a, b) => b.$2.compareTo(a.$2));
+
   final known = busRoutes.map((r) => r.number).toSet();
   final liveOnly = tokens.length == 1
       ? (liveBusIds.where((id) => !known.contains(id) && _numberScore(tokens.first, id) > 0).toList()..sort())
@@ -87,8 +96,18 @@ SearchResults smartSearch(String query, {Set<String> liveBusIds = const {}}) {
     buses: [for (final b in buses) b.$1],
     trains: [for (final t in trains) t.$1],
     places: [for (final p in places.take(6)) p.$1],
+    districts: [for (final d in dists.take(3)) d.$1],
     liveOnly: liveOnly,
   );
+}
+
+const allPlaces = places;
+
+/// How well [query] matches a name, 0 for no match. Every word of the query must match.
+double nameMatch(String query, Name name) {
+  final tokens = normalize(query).split(' ').where((t) => t.isNotEmpty).toList();
+  if (tokens.isEmpty) return 0;
+  return _allTokens(tokens, (t) => _bestName(t, [name]));
 }
 
 /// Lower case, without punctuation; Sinhala letters are kept.
@@ -108,7 +127,7 @@ String normalize(String s) => s
   return (clean[0], clean[1]);
 }
 
-Name? _bestPlace(String text) {
+Place? _bestPlace(String text) {
   final tokens = normalize(text).split(' ').where((t) => t.isNotEmpty).toList();
   if (tokens.isEmpty) return null;
   Place? best;
@@ -120,7 +139,7 @@ Name? _bestPlace(String text) {
       bestScore = score;
     }
   }
-  return best?.name;
+  return best;
 }
 
 /// Sum of each token's score, or 0 when any token matches nothing.

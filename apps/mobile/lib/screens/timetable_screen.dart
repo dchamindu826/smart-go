@@ -1,66 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../data/sample_data.dart';
+import '../services/my_location.dart';
+import '../services/trips.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/place_picker.dart';
+import 'shell.dart';
 
-/// One departure: leaves, minutes on the way, operator or train name, on-time %, usual delay.
-typedef Departure = (String, int, Name, int, int);
-
-const _ctb = Name('CTB', 'ලංගම');
-const _private = Name('Private', 'පුද්ගලික');
-
-/// Sample learned timetables until the backend API is connected.
-const Map<String, List<Departure>> _busTimes = {
-  '138': [
-    ('06:00', 45, _ctb, 92, 0),
-    ('06:15', 54, _private, 74, 4),
-    ('06:30', 58, _ctb, 70, 6),
-    ('06:45', 50, _ctb, 88, 2),
-    ('07:00', 67, _private, 61, 9),
-    ('07:20', 62, _ctb, 80, 3),
-  ],
-  '120': [
-    ('05:45', 70, _ctb, 86, 2),
-    ('06:10', 75, _private, 72, 5),
-    ('06:40', 80, _ctb, 78, 4),
-    ('07:10', 85, _private, 64, 8),
-  ],
-  '176': [
-    ('06:05', 40, _ctb, 90, 0),
-    ('06:35', 44, _ctb, 84, 2),
-    ('07:05', 48, _private, 70, 5),
-  ],
-  '100': [
-    ('05:30', 60, _ctb, 88, 1),
-    ('05:50', 62, _private, 75, 4),
-    ('06:10', 65, _ctb, 82, 3),
-    ('06:30', 70, _private, 66, 7),
-  ],
-};
-
-const Map<String, List<Departure>> _trainTimes = {
-  'kv': [
-    ('05:20', 115, Name('Office train', 'කාර්යාල දුම්රිය'), 82, 3),
-    ('06:45', 120, Name('Slow train', 'සාමාන්‍ය දුම්රිය'), 70, 8),
-    ('07:55', 118, Name('Office train', 'කාර්යාල දුම්රිය'), 76, 5),
-    ('10:30', 125, Name('Slow train', 'සාමාන්‍ය දුම්රිය'), 88, 2),
-  ],
-  'main': [
-    ('05:55', 150, Name('Intercity', 'අන්තර් නගර'), 90, 0),
-    ('07:00', 165, Name('Udarata Menike', 'උඩරට මැණිකේ'), 80, 6),
-    ('10:35', 160, Name('Express', 'සීඝ්‍රගාමී'), 76, 9),
-    ('15:35', 150, Name('Intercity', 'අන්තර් නගර'), 86, 3),
-  ],
-  'coast': [
-    ('06:55', 230, Name('Ruhunu Kumari', 'රුහුණු කුමාරි'), 72, 10),
-    ('08:35', 240, Name('Express', 'සීඝ්‍රගාමී'), 80, 6),
-    ('10:30', 225, Name('Galu Kumari', 'ගාලු කුමාරි'), 84, 4),
-    ('14:25', 245, Name('Sagarika', 'සාගරිකා'), 77, 7),
-  ],
-};
-
+/// Timetable: every bus and train from a town, station or district, or between two of them.
 class TimetableScreen extends StatefulWidget {
   const TimetableScreen({super.key});
 
@@ -69,23 +20,108 @@ class TimetableScreen extends StatefulWidget {
 }
 
 class TimetableScreenState extends State<TimetableScreen> {
-  bool _train = false;
-  String _bus = '138';
-  String _line = 'kv';
+  Where _from = const Where.place('nugegoda');
+  Where? _to;
+  TripMode _mode = TripMode.all;
+  bool _fromIsGps = false;
 
-  /// Called from search when the user picks a train line.
-  void showTrain(String lineId) {
-    if (!_trainTimes.containsKey(lineId)) return;
-    setState(() {
-      _train = true;
-      _line = lineId;
+  /// Leaving time picked by the user; null means "now".
+  TimeOfDay? _leaving;
+  /// The opened departure, as code + leaving time, so it stays open while the list refreshes.
+  String? _open;
+  Timer? _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _useMyLocation(quiet: true);
+    // Keep "now" and "in x min" current.
+    _clock = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && _leaving == null) setState(() {});
     });
   }
 
-  static String _add(String hhmm, int minutes) {
-    final parts = hhmm.split(':').map(int.parse).toList();
-    final total = parts[0] * 60 + parts[1] + minutes;
-    return '${(total ~/ 60 % 24).toString().padLeft(2, '0')}:${(total % 60).toString().padLeft(2, '0')}';
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
+
+  /// Called from search: open the timetable for a place, district or trip.
+  void show(Where from, {Where? to, TripMode mode = TripMode.all}) {
+    setState(() {
+      _from = from;
+      _to = to;
+      _mode = mode;
+      _fromIsGps = false;
+      _open = null;
+    });
+  }
+
+  Future<void> _useMyLocation({bool quiet = false}) async {
+    final pos = await MyLocation.get();
+    if (!mounted) return;
+    if (pos == null) {
+      if (!quiet) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AppScope.of(context).s.t('locDenied'))));
+      }
+      return;
+    }
+    final (place, _) = nearestPlace(pos.latitude, pos.longitude);
+    setState(() {
+      _from = Where.place(place.id);
+      _fromIsGps = true;
+      _open = null;
+    });
+  }
+
+  Future<void> _pick({required bool from}) async {
+    final s = AppScope.of(context).s;
+    final choice = await showPlacePicker(context, title: s.t(from ? 'pickFrom' : 'pickTo'), allowAnywhere: !from);
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case ChoseWhere(:final where):
+        setState(() {
+          if (from) {
+            _from = where;
+            _fromIsGps = false;
+          } else {
+            _to = where;
+          }
+          _open = null;
+        });
+      case ChoseAnywhere():
+        setState(() => _to = null);
+      case ChoseMyLocation():
+        if (from) {
+          await _useMyLocation();
+        } else {
+          final pos = await MyLocation.get();
+          if (!mounted || pos == null) return;
+          final (place, _) = nearestPlace(pos.latitude, pos.longitude);
+          setState(() => _to = Where.place(place.id));
+        }
+    }
+  }
+
+  void _swap() {
+    final to = _to;
+    if (to == null) return;
+    setState(() {
+      _to = _from;
+      _from = to;
+      _fromIsGps = false;
+      _open = null;
+    });
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _leaving ?? TimeOfDay.now());
+    if (!mounted || picked == null) return;
+    setState(() {
+      _leaving = picked;
+      _open = null;
+    });
   }
 
   @override
@@ -93,11 +129,10 @@ class TimetableScreenState extends State<TimetableScreen> {
     final s = AppScope.of(context).s;
     final si = s.isSi;
     final p = Palette.of(context);
-
-    final route = busRoutes.firstWhere((r) => r.number == _bus);
-    final line = trainLines.firstWhere((l) => l.id == _line);
-    final rows = _train ? _trainTimes[_line]! : _busTimes[_bus]!;
-    final accent = _train ? p.trainText : p.brandText;
+    final now = TimeOfDay.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final after = _leaving == null ? nowMin : _leaving!.hour * 60 + _leaving!.minute;
+    final trips = findTrips(from: _from, to: _to, mode: _mode, after: after);
 
     final header = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -105,112 +140,368 @@ class TimetableScreenState extends State<TimetableScreen> {
         const Spacer(),
         const LangToggle(),
       ]),
-      const SizedBox(height: 8),
-      Text(
-        _train ? '${line.title(si)} · ${line.name.of(si)}' : '${route.title(si)} · ${route.number}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 4),
-      Text(s.t('learned'), style: TextStyle(color: Colors.white.withValues(alpha: 0.85))),
+      const SizedBox(height: 6),
+      Text(s.t('timetableSub'), style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 14)),
     ]);
 
-    Widget choice(String label, bool selected, VoidCallback onTap) => Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: ChoiceChip(
-            label: Text(label),
-            selected: selected,
-            onSelected: (_) => onTap(),
-            selectedColor: (_train ? Brand.purple : Brand.cyan).withValues(alpha: 0.16),
-            labelStyle: TextStyle(fontWeight: FontWeight.w700, color: selected ? accent : p.ink2),
-            showCheckmark: false,
-          ),
-        );
-
-    final body = ListView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
-      children: [
-        SegmentedButton<bool>(
-          segments: [
-            ButtonSegment(value: false, icon: const Icon(Icons.directions_bus_rounded), label: Text(s.t('bus'))),
-            ButtonSegment(value: true, icon: const Icon(Icons.train_rounded), label: Text(s.t('train'))),
-          ],
-          selected: {_train},
-          onSelectionChanged: (v) => setState(() => _train = v.first),
-          style: ButtonStyle(minimumSize: WidgetStateProperty.all(const Size.fromHeight(46))),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: _train
-                ? [
-                    for (final l in trainLines)
-                      choice(l.name.of(si), l.id == _line, () => setState(() => _line = l.id)),
-                  ]
-                : [
-                    for (final r in busRoutes.where((r) => _busTimes.containsKey(r.number)))
-                      choice(r.number, r.number == _bus, () => setState(() => _bus = r.number)),
-                  ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Row(children: [
-          SizedBox(width: 64, child: Text(s.t('leaves'), style: TextStyle(color: p.ink3, fontSize: 13))),
-          const Spacer(),
-          Text(s.t('arrives'), style: TextStyle(color: p.ink3, fontSize: 13)),
-        ]),
-        for (var i = 0; i < rows.length; i++) _row(context, rows[i], highlight: i == 1, accent: accent),
-      ],
-    );
-    return CurvedPage(
-      headerHeight: 120,
-      gradient: _train ? Brand.trainGradient : Brand.busGradient,
-      header: header,
-      body: body,
-    );
-  }
-
-  Widget _row(BuildContext context, Departure d, {required bool highlight, required Color accent}) {
-    final s = AppScope.of(context).s;
-    final p = Palette.of(context);
-    final (leaves, minutes, who, onTimePct, delay) = d;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+    final routeCard = Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
       decoration: BoxDecoration(
-        color: highlight ? accent.withValues(alpha: 0.08) : null,
-        border: Border(bottom: BorderSide(color: p.line)),
+        color: p.cardStrong,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: p.line),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 18, offset: const Offset(0, 6))],
       ),
       child: Row(children: [
-        SizedBox(width: 64, child: Text(leaves, style: headingStyle('en', size: 16))),
+        Column(children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Brand.ok, width: 3)),
+          ),
+          Container(width: 2, height: 38, color: p.line),
+          Icon(Icons.place_rounded, size: 18, color: _to == null ? p.ink3 : Brand.pink),
+        ]),
+        const SizedBox(width: 10),
         Expanded(
           child: Column(children: [
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              _train
-                  ? const RouteBadge('', train: true, width: 36, height: 24)
-                  : RouteBadge(_bus, width: 40, height: 24),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(who.of(s.isSi),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.ink2, fontWeight: FontWeight.w600)),
-              ),
-            ]),
-            const SizedBox(height: 4),
-            Text(s.minutes(minutes), style: TextStyle(color: p.ink3, fontSize: 12)),
-            const SizedBox(height: 4),
-            Chip2(
-              delay == 0 ? '${s.t('onTime')} $onTimePct%' : '$delay ${s.t('late')}',
-              color: onTimePct >= 85 ? Brand.ok : (onTimePct >= 70 ? Brand.warn : Brand.bad),
+            _field(
+              label: s.t('from'),
+              value: _from.label(si),
+              icon: _from.isDistrict ? Icons.map_outlined : null,
+              badge: _fromIsGps ? s.t('nearYou') : null,
+              onTap: () => _pick(from: true),
+            ),
+            Divider(height: 1, color: p.line),
+            _field(
+              label: s.t('to'),
+              value: _to?.label(si),
+              placeholder: s.t('anyPlace'),
+              icon: (_to?.isDistrict ?? false) ? Icons.map_outlined : null,
+              onTap: () => _pick(from: false),
+              onClear: _to == null ? null : () => setState(() => _to = null),
             ),
           ]),
         ),
+        IconButton(
+          tooltip: s.t('swap'),
+          onPressed: _to == null ? null : _swap,
+          icon: const Icon(Icons.swap_vert_rounded),
+        ),
+      ]),
+    );
+
+    final controls = SegmentedButton<TripMode>(
+      segments: [
+        ButtonSegment(value: TripMode.all, label: Text(s.t('all'))),
+        ButtonSegment(value: TripMode.bus, icon: const Icon(Icons.directions_bus_rounded, size: 18), label: Text(s.t('bus'))),
+        ButtonSegment(value: TripMode.train, icon: const Icon(Icons.train_rounded, size: 18), label: Text(s.t('train'))),
+      ],
+      selected: {_mode},
+      showSelectedIcon: false,
+      onSelectionChanged: (v) => setState(() {
+        _mode = v.first;
+        _open = null;
+      }),
+      style: ButtonStyle(minimumSize: WidgetStateProperty.all(const Size.fromHeight(44))),
+    );
+
+    final timeRow = Row(children: [
+      Expanded(
+        child: Text(
+          '${s.t('nextDepartures')} · ${trips.length}',
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+      ),
+      ActionChip(
+        avatar: Icon(Icons.schedule_rounded, size: 18, color: p.brandText),
+        label: Text(_leaving == null ? s.t('leavingNow') : '${s.t('leavingAt')} ${clock(after)}'),
+        onPressed: _pickTime,
+      ),
+      if (_leaving != null)
+        IconButton(
+          tooltip: s.t('leavingNow'),
+          onPressed: () => setState(() => _leaving = null),
+          icon: const Icon(Icons.restart_alt_rounded),
+        ),
+    ]);
+
+    final body = ListView(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 120),
+      children: [
+        routeCard,
+        const SizedBox(height: 14),
+        controls,
+        const SizedBox(height: 16),
+        timeRow,
+        const SizedBox(height: 8),
+        if (trips.isEmpty)
+          _empty(context)
+        else
+          for (final trip in trips)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _TripCard(
+                trip: trip,
+                nowMin: nowMin,
+                open: _open == trip.id,
+                onTap: () => setState(() => _open = _open == trip.id ? null : trip.id),
+              ),
+            ),
+        const SizedBox(height: 4),
+        Center(child: Text(s.t('learned'), style: TextStyle(fontSize: 12, color: p.ink3))),
+      ],
+    );
+
+    return CurvedPage(headerHeight: 76, header: header, body: body);
+  }
+
+  Widget _field({
+    required String label,
+    required String? value,
+    String? placeholder,
+    IconData? icon,
+    String? badge,
+    required VoidCallback onTap,
+    VoidCallback? onClear,
+  }) {
+    final p = Palette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(label, style: TextStyle(fontSize: 12, color: p.ink3, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Row(children: [
+                if (icon != null) ...[Icon(icon, size: 16, color: p.ink2), const SizedBox(width: 4)],
+                Flexible(
+                  child: Text(
+                    value ?? placeholder ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: value == null ? FontWeight.w500 : FontWeight.w700,
+                      color: value == null ? p.ink3 : p.ink,
+                    ),
+                  ),
+                ),
+                if (badge != null) ...[
+                  const SizedBox(width: 6),
+                  Chip2(badge, color: Brand.ok),
+                ],
+              ]),
+            ]),
+          ),
+          if (onClear != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: AppScope.of(context).s.t('clear'),
+              onPressed: onClear,
+              icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _empty(BuildContext context) {
+    final s = AppScope.of(context).s;
+    final p = Palette.of(context);
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(children: [
+        Icon(Icons.event_busy_rounded, size: 36, color: p.ink3),
+        const SizedBox(height: 8),
+        Text(s.t('noTrips'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(s.t('noTripsSub'), textAlign: TextAlign.center, style: TextStyle(color: p.ink2)),
+        if (_to != null || _leaving != null) ...[
+          const SizedBox(height: 12),
+          OutlinedButton(
+            onPressed: () => setState(() {
+              _to = null;
+              _leaving = null;
+            }),
+            child: Text(s.t('showAll')),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// One departure. Tap to see every stop on the way and, for buses, track it live.
+class _TripCard extends StatelessWidget {
+  const _TripCard({required this.trip, required this.nowMin, required this.open, required this.onTap});
+
+  final Trip trip;
+  final int nowMin;
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context).s;
+    final si = s.isSi;
+    final p = Palette.of(context);
+    final accent = trip.isTrain ? p.trainText : p.brandText;
+    final wait = trip.leaves - nowMin;
+    final statusColor = trip.usualDelay == 0
+        ? Brand.ok
+        : trip.usualDelay <= 5
+            ? Brand.warn
+            : Brand.bad;
+    final status = trip.usualDelay == 0
+        ? '${s.t('onTime')} · ${trip.onTimePct}%'
+        : '${s.t('usually')} ${trip.usualDelay} ${s.t('late')}';
+    final headline = trip.isTrain ? trip.serviceName!.of(si) : s.towards(trip.towards.name.of(si));
+    final sub = trip.isTrain
+        ? '${trip.title.of(si)} · ${s.towards(trip.towards.name.of(si))}'
+        : trip.operator!.of(si);
+
+    return Material(
+      color: p.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: open ? accent : Colors.transparent, width: 1.5),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              trip.isTrain
+                  ? const RouteBadge('', train: true, width: 48, height: 44)
+                  : RouteBadge(trip.code, width: 48, height: 44),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(headline,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.ink2)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              if (wait >= 0 && wait <= 90)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: accent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(999)),
+                  child: Text(wait == 0 ? s.t('now') : s.minutes(wait),
+                      style: TextStyle(color: accent, fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            // Leaves → arrives, in three aligned columns.
+            Row(children: [
+              _time(context, clock(trip.leaves), trip.board.name.of(si), CrossAxisAlignment.start),
+              Expanded(
+                child: Column(children: [
+                  Text(s.minutes(trip.minutes), style: TextStyle(fontSize: 12, color: p.ink3)),
+                  const SizedBox(height: 2),
+                  Row(children: [
+                    Icon(Icons.circle, size: 7, color: accent),
+                    Expanded(child: Container(height: 2, color: accent.withValues(alpha: 0.35))),
+                    Icon(Icons.circle, size: 7, color: accent),
+                  ]),
+                  const SizedBox(height: 2),
+                  Text(s.stopsAway(trip.stops.length - 1), style: TextStyle(fontSize: 12, color: p.ink3)),
+                ]),
+              ),
+              _time(context, clock(trip.arrives), trip.alight.name.of(si), CrossAxisAlignment.end),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Chip2(status, color: statusColor),
+              const Spacer(),
+              Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: p.ink3),
+            ]),
+            if (open) ...[
+              const SizedBox(height: 10),
+              Divider(height: 1, color: p.line),
+              const SizedBox(height: 8),
+              for (var i = 0; i < trip.stops.length; i++)
+                _stopRow(context, trip.stops[i], first: i == 0, last: i == trip.stops.length - 1, accent: accent),
+              if (!trip.isTrain) ...[
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                    backgroundColor: Brand.blue,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: () => ShellNav.of(context).open(1, busId: trip.code),
+                  icon: const Icon(Icons.map_outlined),
+                  label: Text(s.t('trackLive')),
+                ),
+              ],
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _time(BuildContext context, String time, String place, CrossAxisAlignment align) {
+    final p = Palette.of(context);
+    return SizedBox(
+      width: 104,
+      child: Column(crossAxisAlignment: align, children: [
+        Text(time, style: headingStyle('en', size: 20, color: p.ink)),
+        Text(place,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align == CrossAxisAlignment.end ? TextAlign.right : TextAlign.left,
+            style: TextStyle(fontSize: 13, color: p.ink2)),
+      ]),
+    );
+  }
+
+  Widget _stopRow(BuildContext context, (Place, int) stop,
+      {required bool first, required bool last, required Color accent}) {
+    final s = AppScope.of(context).s;
+    final p = Palette.of(context);
+    final strong = first || last;
+    return SizedBox(
+      height: 34,
+      child: Row(children: [
         SizedBox(
-          width: 64,
-          child: Text(_add(leaves, minutes + delay), textAlign: TextAlign.right, style: headingStyle('en', size: 16)),
+          width: 52,
+          child: Text(clock(stop.$2),
+              style: TextStyle(fontSize: 13, fontWeight: strong ? FontWeight.w700 : FontWeight.w500, color: p.ink2)),
+        ),
+        SizedBox(
+          width: 20,
+          child: Stack(alignment: Alignment.center, children: [
+            Positioned(
+              top: first ? 17 : 0,
+              bottom: last ? 17 : 0,
+              child: Container(width: 2, color: accent.withValues(alpha: 0.35)),
+            ),
+            Container(
+              width: strong ? 12 : 8,
+              height: strong ? 12 : 8,
+              decoration: BoxDecoration(
+                color: strong ? accent : p.card,
+                shape: BoxShape.circle,
+                border: Border.all(color: accent, width: 2),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(stop.$1.name.of(s.isSi),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, fontWeight: strong ? FontWeight.w700 : FontWeight.w500)),
         ),
       ]),
     );

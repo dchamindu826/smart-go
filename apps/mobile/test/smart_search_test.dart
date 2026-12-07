@@ -33,8 +33,8 @@ void main() {
   test('"A to B" finds buses that go between both', () {
     final r = smartSearch('nugegoda to pettah');
     expect(r.isTrip, isTrue);
-    expect(r.from!.en, 'Nugegoda');
-    expect(r.to!.en, 'Pettah');
+    expect(r.from!.name.en, 'Nugegoda');
+    expect(r.to!.name.en, 'Pettah');
     expect(r.buses.map((b) => b.number), contains('138'));
     expect(r.buses.map((b) => b.number), isNot(contains('100')));
   });
@@ -53,6 +53,11 @@ void main() {
   test('live bus that is not in the list is still found', () {
     final r = smartSearch('99', liveBusIds: {'999'});
     expect(r.liveOnly, ['999']);
+  });
+
+  test('district name finds the district', () {
+    final r = smartSearch('gampaha');
+    expect(r.districts.map((d) => d.id), contains('gampaha'));
   });
 
   test('nothing typed gives nothing', () {

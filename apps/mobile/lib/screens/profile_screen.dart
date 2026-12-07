@@ -9,35 +9,6 @@ import 'bus_mode_screen.dart';
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
 
-  Future<void> _editServer(BuildContext context) async {
-    final app = AppScope.of(context);
-    final s = app.s;
-    final field = TextEditingController(text: app.serverUrl);
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(s.t('serverAddress')),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(s.t('serverHelp')),
-          const SizedBox(height: 12),
-          TextField(
-            controller: field,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            decoration: const InputDecoration(hintText: 'https://smart-go-live.onrender.com'),
-          ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(s.t('cancel'))),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(field.text), child: Text(s.t('save'))),
-        ],
-      ),
-    );
-    field.dispose();
-    if (saved != null) await app.setServerUrl(saved);
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -132,7 +103,7 @@ class ProfileScreen extends StatelessWidget {
               title: Text(s.t('serverAddress')),
               subtitle: Text(app.serverUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: const Icon(Icons.edit_outlined),
-              onTap: () => _editServer(context),
+              onTap: () => editServerAddress(context),
             ),
           ]),
         ),

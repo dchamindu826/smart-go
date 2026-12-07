@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../services/trips.dart';
 import '../theme.dart';
 import 'home_screen.dart';
 import 'live_screen.dart';
@@ -14,7 +15,7 @@ import 'timetable_screen.dart';
 class ShellNav extends InheritedWidget {
   const ShellNav({super.key, required this.open, required super.child});
 
-  final void Function(int tab, {String? busId, String? trainLine}) open;
+  final void Function(int tab, {String? busId, (Where, Where?, TripMode)? timetable}) open;
 
   static ShellNav of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<ShellNav>()!;
 
@@ -35,11 +36,11 @@ class _AppShellState extends State<AppShell> {
   final _liveKey = GlobalKey<LiveScreenState>();
   final _timetableKey = GlobalKey<TimetableScreenState>();
 
-  void _open(int tab, {String? busId, String? trainLine}) {
+  void _open(int tab, {String? busId, (Where, Where?, TripMode)? timetable}) {
     setState(() => _tab = tab);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (busId != null) _liveKey.currentState?.follow(busId);
-      if (trainLine != null) _timetableKey.currentState?.showTrain(trainLine);
+      if (timetable != null) _timetableKey.currentState?.show(timetable.$1, to: timetable.$2, mode: timetable.$3);
     });
   }
 
