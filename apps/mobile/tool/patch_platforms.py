@@ -60,6 +60,9 @@ def patch_ios() -> None:
     plist["CFBundleDisplayName"] = APP_NAME
     plist["CFBundleName"] = APP_NAME
     plist["NSLocationWhenInUseUsageDescription"] = LOCATION_TEXT
+    # The geolocator plugin also contains the "always" location API, so Apple asks for
+    # this text too, even though the app only asks for location while it is open.
+    plist["NSLocationAlwaysAndWhenInUseUsageDescription"] = LOCATION_TEXT
     # The app uses only standard HTTPS, so export compliance does not need extra documents.
     plist["ITSAppUsesNonExemptEncryption"] = False
     with plist_path.open("wb") as f:
