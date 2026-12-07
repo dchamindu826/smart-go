@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
@@ -27,25 +25,24 @@ class PickTimetable extends SearchPick {
   final TripMode mode;
 }
 
-/// Full-screen smart search: bus numbers, places, stations and trips like "Nugegoda to Pettah".
-class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key});
+/// Smart search results, shown right under the Home search box while the user types:
+/// bus numbers, places, districts, stations and trips like "Nugegoda to Pettah".
+class SearchResultsView extends StatefulWidget {
+  const SearchResultsView({super.key, required this.query, required this.onPick, required this.onFill});
+
+  final String query;
+  final ValueChanged<SearchPick> onPick;
+
+  /// Puts an example into the search box.
+  final ValueChanged<String> onFill;
 
   @override
-  State<SearchScreen> createState() => _SearchScreenState();
+  State<SearchResultsView> createState() => _SearchResultsViewState();
 }
 
-class _SearchScreenState extends State<SearchScreen> {
-  final _field = TextEditingController();
+class _SearchResultsViewState extends State<SearchResultsView> {
   Set<String> _live = const {};
   bool _liveRequested = false;
-  SearchResults _results = const SearchResults();
-
-  @override
-  void initState() {
-    super.initState();
-    _field.addListener(_run);
-  }
 
   @override
   void didChangeDependencies() {
@@ -60,20 +57,6 @@ class _SearchScreenState extends State<SearchScreen> {
     final list = await fetchLiveBuses(serverUrl);
     if (!mounted) return;
     setState(() => _live = {for (final b in list) b.busId});
-    _run();
-  }
-
-  void _run() => setState(() => _results = smartSearch(_field.text, liveBusIds: _live));
-
-  void _fill(String text) {
-    _field.text = text;
-    _field.selection = TextSelection.collapsed(offset: text.length);
-  }
-
-  @override
-  void dispose() {
-    _field.dispose();
-    super.dispose();
   }
 
   @override
@@ -81,8 +64,8 @@ class _SearchScreenState extends State<SearchScreen> {
     final s = AppScope.of(context).s;
     final si = s.isSi;
     final p = Palette.of(context);
-    final r = _results;
-    final typed = _field.text.trim().isNotEmpty;
+    final r = smartSearch(widget.query, liveBusIds: _live);
+    final typed = widget.query.trim().isNotEmpty;
 
     Widget section(String title) => Padding(
           padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
@@ -92,7 +75,7 @@ class _SearchScreenState extends State<SearchScreen> {
     Widget busTile(String number, String title, String sub) => Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: SoftCard(
-            onTap: () => Navigator.of(context).pop(PickBus(number)),
+            onTap: () => widget.onPick(PickBus(number)),
             child: Row(children: [
               RouteBadge(number, width: 52, height: 42),
               const SizedBox(width: 12),
@@ -117,7 +100,7 @@ class _SearchScreenState extends State<SearchScreen> {
           for (final example in si
               ? ['138', 'නුගේගොඩ', 'නුගේගොඩ සිට පිටකොටුව', 'ගාල්ල']
               : ['138', 'Nugegoda', 'Nugegoda to Pettah', 'Galle'])
-            ActionChip(label: Text(example), onPressed: () => _fill(example)),
+            ActionChip(label: Text(example), onPressed: () => widget.onFill(example)),
         ]));
     } else {
       if (r.isTrip) {
@@ -129,8 +112,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   style: headingStyle(s.lang, size: 18, color: p.brandText)),
             ),
             FilledButton.tonalIcon(
-              onPressed: () => Navigator.of(context)
-                  .pop(PickTimetable(Where.place(r.from!.id), to: Where.place(r.to!.id))),
+              onPressed: () => widget.onPick(PickTimetable(Where.place(r.from!.id), to: Where.place(r.to!.id))),
               icon: const Icon(Icons.schedule_rounded, size: 18),
               label: Text(s.t('timetable')),
             ),
@@ -152,7 +134,7 @@ class _SearchScreenState extends State<SearchScreen> {
           children.add(Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: SoftCard(
-              onTap: () => Navigator.of(context).pop(PickTimetable(Where.place(l.from.id), mode: TripMode.train)),
+              onTap: () => widget.onPick(PickTimetable(Where.place(l.from.id), mode: TripMode.train)),
               child: Row(children: [
                 const RouteBadge('', train: true, width: 52, height: 42),
                 const SizedBox(width: 12),
@@ -177,7 +159,7 @@ class _SearchScreenState extends State<SearchScreen> {
             title: Text(d.name.of(si), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             subtitle: Text(s.t('districtSub'), style: TextStyle(color: p.ink3)),
             trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
-            onTap: () => Navigator.of(context).pop(PickTimetable(Where.district(d.id))),
+            onTap: () => widget.onPick(PickTimetable(Where.district(d.id))),
           ));
         }
       }
@@ -191,7 +173,7 @@ class _SearchScreenState extends State<SearchScreen> {
             title: Text(place.name.of(si), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             subtitle: Text(s.t(place.station ? 'stationSub' : 'placeSub'), style: TextStyle(color: p.ink3)),
             trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
-            onTap: () => Navigator.of(context).pop(PickTimetable(Where.place(place.id))),
+            onTap: () => widget.onPick(PickTimetable(Where.place(place.id))),
           ));
         }
       }
@@ -207,36 +189,10 @@ class _SearchScreenState extends State<SearchScreen> {
       }
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: p.bg,
-        surfaceTintColor: Colors.transparent,
-        titleSpacing: 0,
-        title: TextField(
-          controller: _field,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          style: TextStyle(fontSize: 16, color: p.ink),
-          decoration: InputDecoration(
-            border: InputBorder.none,
-            hintText: s.t('search'),
-            hintStyle: TextStyle(color: p.ink3),
-          ),
-        ),
-        actions: [
-          if (typed)
-            IconButton(
-              tooltip: s.t('clear'),
-              onPressed: () => _field.clear(),
-              icon: const Icon(Icons.close_rounded),
-            ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        children: children,
-      ),
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: children,
     );
   }
 }

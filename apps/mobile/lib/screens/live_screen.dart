@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -13,6 +12,7 @@ import '../services/eta.dart';
 import '../services/live_service.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/vehicle_marker.dart';
 
 /// Live map: follows one bus from the tracking server and estimates when it reaches you.
 class LiveScreen extends StatefulWidget {
@@ -184,9 +184,9 @@ class LiveScreenState extends State<LiveScreen> {
       if (bus != null)
         Marker(
           point: LatLng(bus.lat, bus.lng),
-          width: 64,
-          height: 64,
-          child: _BusMarker(heading: bus.heading, lightsOn: dark),
+          width: vehicleMarkerBox,
+          height: vehicleMarkerBox,
+          child: VehicleMarker(heading: bus.heading, lightsOn: dark, label: _busField.text.trim()),
         ),
     ];
 
@@ -388,56 +388,6 @@ class _Stat extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: TextStyle(fontSize: 13, color: p.ink3)),
         Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-      ]),
-    );
-  }
-}
-
-/// Bus seen from above, turned to its heading. In dark mode it shows headlights.
-class _BusMarker extends StatelessWidget {
-  const _BusMarker({required this.heading, required this.lightsOn});
-
-  final double? heading;
-  final bool lightsOn;
-
-  @override
-  Widget build(BuildContext context) {
-    final angle = (heading ?? 0) * math.pi / 180;
-    return Transform.rotate(
-      angle: angle,
-      child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
-        if (lightsOn)
-          Positioned(
-            top: -14,
-            child: Container(
-              width: 40,
-              height: 26,
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment.bottomCenter,
-                  radius: 1,
-                  colors: [const Color(0xFFFFEEAA).withValues(alpha: 0.85), const Color(0x00FFEEAA)],
-                ),
-              ),
-            ),
-          ),
-        Container(
-          width: 26,
-          height: 50,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF9E1A12), Color(0xFFE5392B), Color(0xFF9E1A12)]),
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: Colors.white, width: 2),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 6, offset: const Offset(0, 3))],
-          ),
-          child: Column(children: [
-            Container(
-              margin: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-              height: 9,
-              decoration: BoxDecoration(color: const Color(0xFFA9DBFF), borderRadius: BorderRadius.circular(3)),
-            ),
-          ]),
-        ),
       ]),
     );
   }

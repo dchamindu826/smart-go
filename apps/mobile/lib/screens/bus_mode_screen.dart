@@ -126,6 +126,12 @@ class _BusModeScreenState extends State<BusModeScreen> {
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
       children: [
         Text(s.t('busModeHelp'), style: TextStyle(fontSize: 15, color: p.ink2)),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.battery_charging_full_rounded, size: 18, color: p.ink3),
+          const SizedBox(width: 6),
+          Expanded(child: Text(s.t('batteryTip'), style: TextStyle(fontSize: 13, color: p.ink3))),
+        ]),
         const SizedBox(height: 16),
         TextField(
           controller: _busId,

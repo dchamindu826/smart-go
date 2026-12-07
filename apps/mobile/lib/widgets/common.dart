@@ -5,7 +5,8 @@ import '../theme.dart';
 
 /// Blue header with the curved bottom-right corner, followed by a body
 /// whose top-left corner curves the other way (the S-curve from the design).
-/// [headerHeight] is the height of the header content, below the status bar.
+/// The header grows with its content, so larger text (Sinhala, or the phone's text size)
+/// never runs into the body. [headerHeight] is the smallest height below the status bar.
 class CurvedPage extends StatelessWidget {
   const CurvedPage({
     super.key,
@@ -26,38 +27,35 @@ class CurvedPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final top = MediaQuery.of(context).padding.top;
-    final total = top + headerHeight + overlap;
-    return Stack(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Positioned(
-          left: 0,
-          right: 0,
-          top: 0,
-          height: total,
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: top + headerHeight + overlap),
           child: Container(
             decoration: BoxDecoration(
               gradient: gradient,
               borderRadius: const BorderRadius.only(bottomRight: Radius.circular(overlap)),
             ),
-            padding: EdgeInsets.fromLTRB(20, top + 14, 20, overlap),
+            // Extra space at the bottom: the body slides up over it by [overlap].
+            padding: EdgeInsets.fromLTRB(20, top + 14, 20, overlap + 10),
             child: DefaultTextStyle.merge(
               style: const TextStyle(color: Colors.white),
               child: header,
             ),
           ),
         ),
-        Positioned(
-          left: 0,
-          right: 0,
-          top: total - overlap,
-          bottom: 0,
-          child: Container(
-            decoration: BoxDecoration(
-              color: p.bg,
-              borderRadius: const BorderRadius.only(topLeft: Radius.circular(overlap)),
+        Expanded(
+          child: Transform.translate(
+            offset: const Offset(0, -overlap),
+            child: Container(
+              decoration: BoxDecoration(
+                color: p.bg,
+                borderRadius: const BorderRadius.only(topLeft: Radius.circular(overlap)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: body,
             ),
-            clipBehavior: Clip.antiAlias,
-            child: body,
           ),
         ),
       ],

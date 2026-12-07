@@ -33,6 +33,8 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _locate();
+    _search.addListener(() => setState(() {}));
+    _searchFocus.addListener(() => setState(() {}));
     // Refresh the place and the "in x min" times every minute.
     _refresh = Timer.periodic(const Duration(minutes: 1), (_) => _locate());
   }
@@ -40,6 +42,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _refresh?.cancel();
+    _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -57,18 +61,31 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> _openSearch() async {
-    final pick = await Navigator.of(context).push<SearchPick>(
-      MaterialPageRoute(builder: (_) => const SearchScreen()),
-    );
-    if (!mounted || pick == null) return;
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+
+  /// Results show under the search box while it is focused or has text.
+  bool get _searching => _searchFocus.hasFocus || _search.text.trim().isNotEmpty;
+
+  void _closeSearch() {
+    _search.clear();
+    _searchFocus.unfocus();
+  }
+
+  void _onPick(SearchPick pick) {
     final nav = ShellNav.of(context);
+    _closeSearch();
     switch (pick) {
       case PickBus(:final number):
         nav.open(1, busId: number);
       case PickTimetable(:final from, :final to, :final mode):
         nav.open(2, timetable: (from, to, mode));
     }
+  }
+
+  void _fill(String text) {
+    _search.text = text;
+    _search.selection = TextSelection.collapsed(offset: text.length);
   }
 
   Widget _whereCard(BuildContext context) {
@@ -203,34 +220,41 @@ class _HomeScreenState extends State<HomeScreen> {
         Text(s.t('greeting'), style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 16)),
         Text(s.t('whereTo'), style: headingStyle(s.lang, size: 24, color: Colors.white)),
         const SizedBox(height: 12),
-        // Opens the smart search: bus numbers, places, stations, or "Nugegoda to Pettah".
-        Semantics(
-          button: true,
-          label: s.t('search'),
-          child: Material(
-            color: p.cardStrong,
-            elevation: 8,
-            shadowColor: Colors.black.withValues(alpha: 0.25),
-            borderRadius: BorderRadius.circular(18),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: _openSearch,
-              child: SizedBox(
-                height: 54,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 16),
-                    Icon(Icons.search_rounded, color: p.brandText),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(s.t('search'),
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink3, fontSize: 16)),
-                    ),
-                    const SizedBox(width: 16),
-                  ],
+        // Smart search: results show right below, on this screen.
+        Material(
+          color: p.cardStrong,
+          elevation: 8,
+          shadowColor: Colors.black.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            height: 54,
+            child: Row(children: [
+              const SizedBox(width: 16),
+              Icon(Icons.search_rounded, color: p.brandText),
+              const SizedBox(width: 6),
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  focusNode: _searchFocus,
+                  textInputAction: TextInputAction.search,
+                  style: TextStyle(color: p.ink, fontSize: 16),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    hintText: s.t('search'),
+                    hintStyle: TextStyle(color: p.ink3),
+                  ),
                 ),
               ),
-            ),
+              if (_searching)
+                IconButton(
+                  tooltip: s.t('clear'),
+                  onPressed: _closeSearch,
+                  icon: Icon(Icons.close_rounded, color: p.ink3),
+                )
+              else
+                const SizedBox(width: 12),
+            ]),
           ),
         ),
       ],
@@ -295,6 +319,22 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
 
-    return CurvedPage(headerHeight: 222, header: header, body: body);
+    return PopScope(
+      // Back closes the search first.
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeSearch();
+      },
+      child: CurvedPage(
+        headerHeight: 222,
+        header: header,
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: _searching
+              ? SearchResultsView(key: const ValueKey('search'), query: _search.text, onPick: _onPick, onFill: _fill)
+              : KeyedSubtree(key: const ValueKey('home'), child: body),
+        ),
+      ),
+    );
   }
 }

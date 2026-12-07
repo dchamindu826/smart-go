@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,7 +9,32 @@ import 'services/saved.dart';
 
 /// App-wide settings: language, theme and whether onboarding is done.
 class AppState extends ChangeNotifier {
-  AppState._(this._prefs);
+  AppState._(this._prefs) {
+    _night = isNightInSriLanka();
+    // In "auto" the theme follows Sri Lanka time: check every minute for dusk and dawn.
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      final night = isNightInSriLanka();
+      if (night != _night) {
+        _night = night;
+        if (themeMode == 'auto') notifyListeners();
+      }
+    });
+  }
+
+  late bool _night;
+  Timer? _clock;
+
+  /// Night in Sri Lanka (Asia/Colombo, UTC+5:30), from 6 pm to 6 am, whatever the phone's time zone.
+  static bool isNightInSriLanka([DateTime? at]) {
+    final lk = (at ?? DateTime.now()).toUtc().add(const Duration(hours: 5, minutes: 30));
+    return lk.hour >= 18 || lk.hour < 6;
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
 
   final SharedPreferences _prefs;
 
@@ -17,7 +44,20 @@ class AppState extends ChangeNotifier {
   }
 
   String get lang => _prefs.getString('lang') ?? 'si';
-  bool get dark => _prefs.getBool('dark') ?? false;
+  /// 'auto' (dark at night, Sri Lanka time), 'light' or 'dark'.
+  String get themeMode {
+    final saved = _prefs.getString('theme');
+    if (saved == 'auto' || saved == 'light' || saved == 'dark') return saved!;
+    final old = _prefs.getBool('dark');
+    return old == null ? 'auto' : (old ? 'dark' : 'light');
+  }
+
+  /// Dark screens and map. Bus and train lights are on whenever this is true.
+  bool get dark => switch (themeMode) {
+        'dark' => true,
+        'light' => false,
+        _ => isNightInSriLanka(),
+      };
   bool get onboarded => _prefs.getBool('onboarded') ?? false;
 
   S get s => S(lang);
@@ -59,8 +99,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setDark(bool value) async {
-    await _prefs.setBool('dark', value);
+  Future<void> setDark(bool value) => setThemeMode(value ? 'dark' : 'light');
+
+  Future<void> setThemeMode(String mode) async {
+    await _prefs.setString('theme', mode);
     notifyListeners();
   }
 

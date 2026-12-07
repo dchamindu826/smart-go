@@ -29,6 +29,43 @@ class ProfileScreen extends StatelessWidget {
     final body = ListView(
       padding: const EdgeInsets.fromLTRB(20, 22, 20, 120),
       children: [
+        // Turns this phone into a live bus, like /bus.html: give it to someone on a bus to test.
+        Material(
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: Ink(
+            decoration: const BoxDecoration(gradient: Brand.busGradient),
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BusModeScreen())),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(Icons.share_location_rounded, color: Colors.white, size: 28),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(s.t('shareAsBus'),
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text(s.t('shareAsBusSub'),
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13)),
+                    ]),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: Colors.white),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
         SoftCard(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -78,11 +115,30 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
             Divider(height: 1, color: p.line),
-            SwitchListTile(
-              secondary: const Icon(Icons.dark_mode_outlined),
-              title: Text(s.t('darkMode')),
-              value: app.dark,
-              onChanged: app.setDark,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(children: [
+                const Icon(Icons.dark_mode_outlined),
+                const SizedBox(width: 16),
+                Expanded(child: Text(s.t('darkMode'), style: const TextStyle(fontSize: 16))),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+              child: SegmentedButton<String>(
+                segments: [
+                  ButtonSegment(value: 'auto', icon: const Icon(Icons.schedule_rounded, size: 18), label: Text(s.t('themeAuto'))),
+                  ButtonSegment(value: 'light', icon: const Icon(Icons.light_mode_outlined, size: 18), label: Text(s.t('themeLight'))),
+                  ButtonSegment(value: 'dark', icon: const Icon(Icons.dark_mode_outlined, size: 18), label: Text(s.t('themeDark'))),
+                ],
+                selected: {app.themeMode},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => app.setThemeMode(v.first),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(s.t('themeAutoSub'), style: TextStyle(fontSize: 12, color: p.ink3)),
             ),
           ]),
         ),
@@ -94,19 +150,6 @@ class ProfileScreen extends StatelessWidget {
         SoftCard(
           padding: EdgeInsets.zero,
           child: Column(children: [
-            ListTile(
-              leading: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(gradient: Brand.busGradient, borderRadius: BorderRadius.circular(12)),
-                child: const Icon(Icons.directions_bus_rounded, color: Colors.white),
-              ),
-              title: Text(s.t('shareAsBus'), style: const TextStyle(fontWeight: FontWeight.w700)),
-              subtitle: Text(s.t('shareAsBusSub')),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BusModeScreen())),
-            ),
-            Divider(height: 1, color: p.line),
             ListTile(
               leading: const Icon(Icons.dns_outlined),
               title: Text(s.t('serverAddress')),
