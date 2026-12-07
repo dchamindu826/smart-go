@@ -101,6 +101,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
     final (statusText, statusColor) = switch (status) {
       ShareStatus.sharing => (s.t('sharing'), Brand.ok),
       ShareStatus.connecting => (s.t('connecting'), Brand.warn),
+      ShareStatus.waitingGps => (s.t('waitingGps'), Brand.warn),
       ShareStatus.reconnecting => (s.t('reconnecting'), Brand.warn),
       ShareStatus.wrongKey => (s.t('wrongKey'), Brand.bad),
       ShareStatus.idle => (s.t('notSharing'), p.ink3),

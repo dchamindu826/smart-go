@@ -76,7 +76,16 @@ class LiveService {
     _status.add(LiveStatus.connecting);
     final socket = io.io(
       _url,
-      io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableReconnection().build(),
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          // Own connection, separate from bus mode's connection to the same server.
+          .enableForceNew()
+          .disableAutoConnect()
+          .enableReconnection()
+          .setReconnectionDelay(1000)
+          .setReconnectionDelayMax(3000)
+          .setTimeout(8000)
+          .build(),
     );
     socket.onConnect((_) {
       _status.add(LiveStatus.connected);

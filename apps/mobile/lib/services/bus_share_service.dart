@@ -7,7 +7,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 
 import 'eta.dart';
 
-enum ShareStatus { idle, connecting, sharing, reconnecting, wrongKey }
+enum ShareStatus { idle, connecting, waitingGps, sharing, reconnecting, wrongKey }
 
 /// Turns this phone into a bus: reads GPS and sends 'bus:update' to the server every 2 s,
 /// the same messages that public/bus.html sends.
@@ -57,20 +57,52 @@ class BusShareService {
     _set(ShareStatus.connecting);
     final socket = io.io(
       serverUrl,
-      io.OptionBuilder().setTransports(['websocket']).disableAutoConnect().enableReconnection().build(),
+      io.OptionBuilder()
+          .setTransports(['websocket'])
+          // A connection of its own: never share (and later close) the Live tab's connection to the same server.
+          .enableForceNew()
+          .disableAutoConnect()
+          .enableReconnection()
+          .setReconnectionDelay(1000)
+          .setReconnectionDelayMax(3000)
+          .setTimeout(8000)
+          .build(),
     );
-    socket.onConnect((_) => _set(_latest == null ? ShareStatus.connecting : ShareStatus.sharing));
+    socket.onConnect((_) {
+      _updateStatus();
+      _send();
+    });
+    socket.onConnectError((_) {
+      if (_status != ShareStatus.idle && _status != ShareStatus.wrongKey) _set(ShareStatus.reconnecting);
+    });
     socket.onDisconnect((_) {
       if (_status != ShareStatus.idle) _set(ShareStatus.reconnecting);
     });
     socket.on('bus:error', (code) {
       if (code == 'wrong-key') _set(ShareStatus.wrongKey);
     });
-    socket.connect();
     _socket = socket;
+    socket.connect();
+
+    // Start with the last known position so the bus shows at once; the live GPS takes over in a few seconds.
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && _latest == null && DateTime.now().difference(last.timestamp) < const Duration(minutes: 2)) {
+        _onFix(last);
+      }
+    } catch (_) {
+      // No last position: wait for the GPS.
+    }
 
     _gps = Geolocator.getPositionStream(locationSettings: _settings()).listen(_onFix);
     _timer = Timer.periodic(_sendEvery, (_) => _send());
+  }
+
+  /// Connected and with a GPS fix: sharing. Connected without one yet: waiting for GPS.
+  void _updateStatus() {
+    if (_status == ShareStatus.idle || _status == ShareStatus.wrongKey) return;
+    if (!(_socket?.connected ?? false)) return;
+    _set(_latest == null ? ShareStatus.waitingGps : ShareStatus.sharing);
   }
 
   LocationSettings _settings() {
@@ -118,7 +150,7 @@ class BusShareService {
     _latest = fix;
     speedMps = speed;
     accuracy = fix.accuracy;
-    if (_status == ShareStatus.connecting && (_socket?.connected ?? false)) _set(ShareStatus.sharing);
+    if (_status != ShareStatus.sharing) _updateStatus();
   }
 
   void _send() {
@@ -135,7 +167,7 @@ class BusShareService {
       'accuracy': fix.accuracy,
     });
     sent += 1;
-    if (_status == ShareStatus.connecting || _status == ShareStatus.reconnecting) _set(ShareStatus.sharing);
+    if (_status != ShareStatus.sharing && _status != ShareStatus.wrongKey) _set(ShareStatus.sharing);
     if (!_changes.isClosed) _changes.add(_status);
   }
 
