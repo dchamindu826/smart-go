@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// LUMI brand colours: white as the main colour, blue for buses, pink–purple for trains.
 class Brand {
@@ -81,6 +80,9 @@ class Palette {
 
 ThemeData buildTheme({required bool dark, required String lang}) {
   final p = dark ? Palette.dark : Palette.light;
+  // Fonts are bundled in assets/fonts, so they work offline and on the first launch.
+  // Abhaya Libre covers both Sinhala and Latin, so Sinhala mode uses it everywhere;
+  // English mode falls back to it for any Sinhala text, such as the language switch.
   final base = ThemeData(
     useMaterial3: true,
     brightness: dark ? Brightness.dark : Brightness.light,
@@ -89,21 +91,26 @@ ThemeData buildTheme({required bool dark, required String lang}) {
       brightness: dark ? Brightness.dark : Brightness.light,
     ),
     scaffoldBackgroundColor: p.bg,
+    fontFamily: lang == 'si' ? Fonts.sinhala : Fonts.body,
+    fontFamilyFallback: const [Fonts.sinhala],
   );
-  // Abhaya Libre covers both Sinhala and Latin, so Sinhala mode uses it everywhere.
-  final family = lang == 'si' ? 'Abhaya Libre' : 'Archivo';
-  final text = GoogleFonts.getTextTheme(family, base.textTheme).apply(
-    bodyColor: p.ink,
-    displayColor: p.ink,
-  );
-  return base.copyWith(textTheme: text);
+  return base.copyWith(textTheme: base.textTheme.apply(bodyColor: p.ink, displayColor: p.ink));
+}
+
+/// Font families declared in pubspec.yaml.
+class Fonts {
+  static const body = 'Archivo';
+  static const heading = 'Poppins';
+  static const sinhala = 'AbhayaLibre';
 }
 
 /// Heading style: Poppins in English, Abhaya Libre in Sinhala.
-TextStyle headingStyle(String lang, {double size = 24, Color? color, FontWeight weight = FontWeight.w700}) {
-  return GoogleFonts.getFont(
-    lang == 'si' ? 'Abhaya Libre' : 'Poppins',
-    fontSize: lang == 'si' ? size + 2 : size,
+TextStyle headingStyle(String lang, {double size = 22, Color? color, FontWeight weight = FontWeight.w700}) {
+  final si = lang == 'si';
+  return TextStyle(
+    fontFamily: si ? Fonts.sinhala : Fonts.heading,
+    fontFamilyFallback: const [Fonts.sinhala],
+    fontSize: si ? size + 2 : size,
     fontWeight: weight,
     color: color,
     height: 1.25,

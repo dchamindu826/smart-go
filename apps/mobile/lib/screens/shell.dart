@@ -14,7 +14,7 @@ import 'timetable_screen.dart';
 class ShellNav extends InheritedWidget {
   const ShellNav({super.key, required this.open, required super.child});
 
-  final void Function(int tab, {String? busId}) open;
+  final void Function(int tab, {String? busId, String? trainLine}) open;
 
   static ShellNav of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<ShellNav>()!;
 
@@ -22,7 +22,7 @@ class ShellNav extends InheritedWidget {
   bool updateShouldNotify(ShellNav oldWidget) => false;
 }
 
-/// Main app: five tabs with the floating glass navigation bar at the bottom.
+/// Main app: five tabs with the glass navigation bar docked at the bottom.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -33,12 +33,14 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int _tab = 0;
   final _liveKey = GlobalKey<LiveScreenState>();
+  final _timetableKey = GlobalKey<TimetableScreenState>();
 
-  void _open(int tab, {String? busId}) {
+  void _open(int tab, {String? busId, String? trainLine}) {
     setState(() => _tab = tab);
-    if (busId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _liveKey.currentState?.follow(busId));
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (busId != null) _liveKey.currentState?.follow(busId);
+      if (trainLine != null) _timetableKey.currentState?.showTrain(trainLine);
+    });
   }
 
   @override
@@ -47,7 +49,7 @@ class _AppShellState extends State<AppShell> {
     final screens = [
       const HomeScreen(),
       LiveScreen(key: _liveKey),
-      const TimetableScreen(),
+      TimetableScreen(key: _timetableKey),
       const ReportScreen(),
       const ProfileScreen(),
     ];
@@ -63,21 +65,20 @@ class _AppShellState extends State<AppShell> {
       child: Scaffold(
         extendBody: true,
         body: IndexedStack(index: _tab, children: screens),
-        bottomNavigationBar: SafeArea(
-          minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: _FloatingNav(
-            index: _tab,
-            items: items,
-            onTap: (i) => setState(() => _tab = i),
-          ),
+        bottomNavigationBar: _BottomNav(
+          index: _tab,
+          items: items,
+          onTap: (i) => setState(() => _tab = i),
         ),
       ),
     );
   }
 }
 
-class _FloatingNav extends StatelessWidget {
-  const _FloatingNav({required this.index, required this.items, required this.onTap});
+/// Bottom bar that reaches the bottom edge of the screen, so scrolled content
+/// never shows between the bar and the edge of the phone.
+class _BottomNav extends StatelessWidget {
+  const _BottomNav({required this.index, required this.items, required this.onTap});
 
   final int index;
   final List<(IconData, String)> items;
@@ -87,15 +88,18 @@ class _FloatingNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    const radius = BorderRadius.vertical(top: Radius.circular(26));
     return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: Container(
-          height: 70,
+          height: 68 + bottomInset,
+          padding: EdgeInsets.fromLTRB(8, 6, 8, bottomInset),
           decoration: BoxDecoration(
-            color: (dark ? const Color(0xFF161E3F) : Colors.white).withValues(alpha: 0.82),
-            borderRadius: BorderRadius.circular(24),
+            color: (dark ? const Color(0xFF161E3F) : Colors.white).withValues(alpha: 0.94),
+            borderRadius: radius,
             border: Border.all(color: p.line),
           ),
           child: Row(

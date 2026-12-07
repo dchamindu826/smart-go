@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
@@ -10,12 +11,24 @@ enum ShareStatus { idle, connecting, sharing, reconnecting, wrongKey }
 
 /// Turns this phone into a bus: reads GPS and sends 'bus:update' to the server every 2 s,
 /// the same messages that public/bus.html sends.
+///
+/// Keeps working when the screen is locked or another app is open:
+/// on Android it runs as a foreground service with a notification,
+/// on iPhone it uses background location (the blue location pill shows).
 class BusShareService {
-  BusShareService({required this.serverUrl, required this.busId, this.busKey = ''});
+  BusShareService({
+    required this.serverUrl,
+    required this.busId,
+    this.busKey = '',
+    this.notificationTitle = 'Smart Go',
+    this.notificationText = 'Sharing this bus location',
+  });
 
   final String serverUrl;
   final String busId;
   final String busKey;
+  final String notificationTitle;
+  final String notificationText;
 
   static const _sendEvery = Duration(seconds: 2);
 
@@ -56,10 +69,37 @@ class BusShareService {
     socket.connect();
     _socket = socket;
 
-    _gps = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 0),
-    ).listen(_onFix);
+    _gps = Geolocator.getPositionStream(locationSettings: _settings()).listen(_onFix);
     _timer = Timer.periodic(_sendEvery, (_) => _send());
+  }
+
+  LocationSettings _settings() {
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return AndroidSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+          intervalDuration: _sendEvery,
+          foregroundNotificationConfig: ForegroundNotificationConfig(
+            notificationTitle: notificationTitle,
+            notificationText: '$notificationText · $busId',
+            notificationChannelName: 'Bus location sharing',
+            enableWakeLock: true,
+            setOngoing: true,
+          ),
+        );
+      case TargetPlatform.iOS:
+        return AppleSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+          distanceFilter: 0,
+          activityType: ActivityType.automotiveNavigation,
+          pauseLocationUpdatesAutomatically: false,
+          allowBackgroundLocationUpdates: true,
+          showBackgroundLocationIndicator: true,
+        );
+      default:
+        return const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 0);
+    }
   }
 
   void _onFix(Position fix) {

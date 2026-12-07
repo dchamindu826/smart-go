@@ -45,7 +45,7 @@ class ProfileScreen extends StatelessWidget {
     final p = Palette.of(context);
 
     final header = Row(children: [
-      Text(s.t('me'), style: headingStyle(s.lang, size: 26, color: Colors.white)),
+      Text(s.t('me'), style: headingStyle(s.lang, size: 22, color: Colors.white)),
       const Spacer(),
       const LangToggle(),
     ]);
@@ -63,7 +63,7 @@ class ProfileScreen extends StatelessWidget {
                 child: Icon(Icons.person_outline_rounded, color: p.brandText),
               ),
               const SizedBox(width: 12),
-              Expanded(child: Text(s.t('guest'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+              Expanded(child: Text(s.t('guest'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
             ]),
             const SizedBox(height: 8),
             Text(s.t('guestSub'), style: TextStyle(color: p.ink2, fontSize: 14)),

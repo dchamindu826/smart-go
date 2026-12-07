@@ -91,7 +91,7 @@ class _LocationScreenState extends State<LocationScreen> {
                 ),
                 onPressed: _busy ? null : _turnOn,
                 icon: const Icon(Icons.location_on_rounded),
-                label: Text(s.t('locButton'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                label: Text(s.t('locButton'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
             ],
           ),

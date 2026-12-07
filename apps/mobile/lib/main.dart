@@ -29,6 +29,14 @@ class SmartGoApp extends StatelessWidget {
           theme: buildTheme(dark: false, lang: state.lang),
           darkTheme: buildTheme(dark: true, lang: state.lang),
           themeMode: state.dark ? ThemeMode.dark : ThemeMode.light,
+          // Follow the phone's text size, but not so far that screens break.
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            return MediaQuery(
+              data: mq.copyWith(textScaler: mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.15)),
+              child: child!,
+            );
+          },
           home: state.onboarded ? const AppShell() : const WelcomeScreen(),
           routes: {
             '/location': (_) => const LocationScreen(),

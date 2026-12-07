@@ -43,7 +43,8 @@ The workflows only create them when they are missing.
 2. **Install the app** on every phone (APK from Actions, or TestFlight).
 3. On every phone: **Me → Server address** → paste the Render link → Save.
 4. **Bus phone**: Me → **Share my location as a bus** → bus number `138`, the bus key →
-   **Start sharing**. Keep that screen open; it stays on while sharing.
+   **Start sharing**. You can now lock the phone or open other apps: Android shows a
+   "Sharing this bus location" notification, iPhone shows the blue location pill.
    (Or open `https://<render-link>/bus.html` in the phone's browser.)
 5. **Passenger phones**: **Live** tab → `138` appears under *Live now* → tap it.
    The bus moves on the map with speed, distance and ETA. When the bus taps **Stop**,

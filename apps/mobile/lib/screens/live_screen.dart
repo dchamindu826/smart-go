@@ -233,7 +233,7 @@ class LiveScreenState extends State<LiveScreen> {
                           textInputAction: TextInputAction.search,
                           onSubmitted: (_) => _track(),
                           decoration: InputDecoration(border: InputBorder.none, hintText: s.t('busNumber')),
-                          style: TextStyle(color: p.ink, fontSize: 17, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: p.ink, fontSize: 16, fontWeight: FontWeight.w700),
                         ),
                       ),
                       FilledButton(
@@ -328,7 +328,7 @@ class LiveScreenState extends State<LiveScreen> {
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text(s.t('arrivesIn'), style: TextStyle(fontSize: 14, color: p.ink2)),
-                            Text(eta ?? '—', style: headingStyle('en', size: 32, color: p.brandText)),
+                            Text(eta ?? '—', style: headingStyle('en', size: 28, color: p.brandText)),
                           ]),
                         ),
                         Chip2('${s.t('live')} · ${ago ?? 0} ${s.t('secondsAgo')}', color: Brand.ok),
@@ -362,7 +362,7 @@ class _Stat extends StatelessWidget {
     return Expanded(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: TextStyle(fontSize: 13, color: p.ink3)),
-        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+        Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
       ]),
     );
   }

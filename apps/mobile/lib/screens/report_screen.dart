@@ -44,7 +44,7 @@ class _ReportScreenState extends State<ReportScreen> {
               child: Icon(icon, color: color),
             ),
             const SizedBox(width: 12),
-            Expanded(child: Text(s.t(id), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+            Expanded(child: Text(s.t(id), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
             if (on) Icon(Icons.check_circle_rounded, color: color),
           ]),
         ),
@@ -70,7 +70,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
     final header = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Text(s.t('report'), style: headingStyle(s.lang, size: 26, color: Colors.white)),
+        Text(s.t('report'), style: headingStyle(s.lang, size: 22, color: Colors.white)),
         const Spacer(),
         const LangToggle(),
       ]),
@@ -79,7 +79,7 @@ class _ReportScreenState extends State<ReportScreen> {
         const RouteBadge('138', width: 46, height: 36),
         const SizedBox(width: 10),
         Text(s.isSi ? '138 බස් · පිටකොටුවට' : 'Bus 138 · To Pettah',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
       ]),
     ]);
 
@@ -121,7 +121,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        Text(s.t('unsafe'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                        Text(s.t('unsafe'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(color: Brand.bad, borderRadius: BorderRadius.circular(999)),

@@ -34,7 +34,7 @@ class WelcomeScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                         Text(sub, style: TextStyle(fontSize: 14, color: p.ink2)),
                       ],
                     ),
@@ -66,7 +66,7 @@ class WelcomeScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('ආයුබෝවන්', style: headingStyle('si', size: 28, color: Colors.white)),
+                    Text('ආයුබෝවන්', style: headingStyle('si', size: 24, color: Colors.white)),
                     Text('Welcome', style: headingStyle('en', size: 18, color: Colors.white)),
                     const Spacer(),
                     const Align(
@@ -87,7 +87,7 @@ class WelcomeScreen extends StatelessWidget {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                 ),
                 onPressed: () => Navigator.of(context).pushNamed('/location'),
-                child: Text('${s.t('continue')}  →', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                child: Text('${s.t('continue')}  →', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
               const SizedBox(height: 8),
               Text(s.t('poweredBy'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: p.ink3)),

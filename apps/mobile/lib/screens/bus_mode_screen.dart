@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../app_state.dart';
 import '../services/bus_share_service.dart';
@@ -52,7 +51,13 @@ class _BusModeScreenState extends State<BusModeScreen> {
     }
     await app.setLastBusId(id);
     await app.setBusKey(_key.text);
-    final service = BusShareService(serverUrl: app.serverUrl, busId: id, busKey: _key.text.trim());
+    final service = BusShareService(
+      serverUrl: app.serverUrl,
+      busId: id,
+      busKey: _key.text.trim(),
+      notificationTitle: s.t('appName'),
+      notificationText: s.t('bgSharing'),
+    );
     _sub = service.changes.listen((_) {
       if (mounted) setState(() {});
     });
@@ -61,7 +66,6 @@ class _BusModeScreenState extends State<BusModeScreen> {
       _error = null;
     });
     await service.start();
-    await WakelockPlus.enable();
   }
 
   Future<void> _stop() async {
@@ -70,7 +74,6 @@ class _BusModeScreenState extends State<BusModeScreen> {
     await service.stop();
     await _sub?.cancel();
     service.dispose();
-    await WakelockPlus.disable();
     if (mounted) setState(() => _service = null);
   }
 
@@ -81,7 +84,6 @@ class _BusModeScreenState extends State<BusModeScreen> {
     if (service != null) {
       service.stop().whenComplete(service.dispose);
     }
-    WakelockPlus.disable();
     _busId.dispose();
     _key.dispose();
     super.dispose();
@@ -116,7 +118,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
     Widget stat(String label, String value) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: TextStyle(fontSize: 13, color: p.ink3)),
-            Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           ]),
         );
 
@@ -129,7 +131,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
           controller: _busId,
           enabled: !running,
           textCapitalization: TextCapitalization.characters,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           decoration: InputDecoration(
             labelText: s.t('busNumber'),
             prefixIcon: const Icon(Icons.directions_bus_rounded),
@@ -161,7 +163,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
               Icon(Icons.circle, size: 12, color: statusColor),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(statusText, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: statusColor)),
+                child: Text(statusText, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: statusColor)),
               ),
             ]),
             const SizedBox(height: 14),
@@ -182,7 +184,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
           ),
           onPressed: running ? _stop : _start,
           icon: Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
-          label: Text(s.t(running ? 'stop' : 'start'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          label: Text(s.t(running ? 'stop' : 'start'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         ),
       ],
     );

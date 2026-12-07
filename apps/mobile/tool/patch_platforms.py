@@ -20,6 +20,10 @@ LOCATION_TEXT = (
     "Smart Go uses your location to find the halt you are at and show the buses "
     "and trains coming to you."
 )
+BACKGROUND_LOCATION_TEXT = (
+    "When you share your location as a bus, Smart Go keeps sending it while the "
+    "screen is locked so passengers can see where the bus is."
+)
 
 
 def patch_android() -> None:
@@ -32,9 +36,13 @@ def patch_android() -> None:
         "android.permission.INTERNET",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
+        # Bus mode keeps sharing with the screen locked, as a foreground service.
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.WAKE_LOCK",
     ]
     for name in permissions:
-        if name not in text:
+        if f'"{name}"' not in text:
             text = text.replace(
                 "<application",
                 f'<uses-permission android:name="{name}" />\n    <application',
@@ -60,6 +68,13 @@ def patch_ios() -> None:
     plist["CFBundleDisplayName"] = APP_NAME
     plist["CFBundleName"] = APP_NAME
     plist["NSLocationWhenInUseUsageDescription"] = LOCATION_TEXT
+    # Required by App Store Connect because the location plugin can ask for "Always" (ITMS-90683).
+    plist["NSLocationAlwaysAndWhenInUseUsageDescription"] = BACKGROUND_LOCATION_TEXT
+    # Bus mode keeps sending its location while the screen is locked.
+    modes = plist.get("UIBackgroundModes", [])
+    if "location" not in modes:
+        modes.append("location")
+    plist["UIBackgroundModes"] = modes
     # The app uses only standard HTTPS, so export compliance does not need extra documents.
     plist["ITSAppUsesNonExemptEncryption"] = False
     with plist_path.open("wb") as f:

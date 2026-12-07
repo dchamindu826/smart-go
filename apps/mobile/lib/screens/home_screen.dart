@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/waving_flag.dart';
+import 'search_screen.dart';
 import 'shell.dart';
 
 /// Sample data until the backend API is connected.
@@ -29,6 +31,20 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _train = false;
 
+  Future<void> _openSearch() async {
+    final pick = await Navigator.of(context).push<SearchPick>(
+      MaterialPageRoute(builder: (_) => const SearchScreen()),
+    );
+    if (!mounted || pick == null) return;
+    final nav = ShellNav.of(context);
+    switch (pick) {
+      case PickBus(:final number):
+        nav.open(1, busId: number);
+      case PickTrain(:final lineId):
+        nav.open(2, trainLine: lineId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -41,12 +57,9 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         Row(
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-              child: const Text('Smart Go',
-                  style: TextStyle(color: Brand.blue, fontWeight: FontWeight.w800, fontSize: 15)),
-            ),
+            const WavingFlag(width: 48),
+            const SizedBox(width: 10),
+            Text('Smart Go', style: headingStyle('en', size: 18, color: Colors.white)),
             const Spacer(),
             IconButton(
               tooltip: s.t('darkMode'),
@@ -58,31 +71,36 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 10),
         Text(s.t('greeting'), style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 16)),
-        Text(s.t('whereTo'), style: headingStyle(s.lang, size: 28, color: Colors.white)),
+        Text(s.t('whereTo'), style: headingStyle(s.lang, size: 24, color: Colors.white)),
         const SizedBox(height: 12),
-        Container(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
+        // Opens the smart search: bus numbers, places, stations, or "Nugegoda to Pettah".
+        Semantics(
+          button: true,
+          label: s.t('search'),
+          child: Material(
             color: p.cardStrong,
+            elevation: 8,
+            shadowColor: Colors.black.withValues(alpha: 0.25),
             borderRadius: BorderRadius.circular(18),
-            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 20, offset: const Offset(0, 8))],
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.search_rounded, color: p.brandText),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: s.t('search'),
-                    hintStyle: TextStyle(color: p.ink3),
-                  ),
-                  style: TextStyle(color: p.ink, fontSize: 17),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: _openSearch,
+              child: SizedBox(
+                height: 54,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    Icon(Icons.search_rounded, color: p.brandText),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(s.t('search'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink3, fontSize: 16)),
+                    ),
+                    const SizedBox(width: 16),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ],
@@ -93,7 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         SoftCard(
           border: const Color(0xFFF2D3E3),
-          onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.t('comingSoon')))),
+          onTap: _openSearch,
           child: Row(
             children: [
               Container(
@@ -105,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.t('planTrip'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  Text(s.t('planTrip'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                   Text(s.t('planSub'), style: TextStyle(fontSize: 14, color: p.ink2)),
                 ]),
               ),
@@ -141,7 +159,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(s.t('youAreAt'), style: TextStyle(fontSize: 14, color: p.ink2)),
                 Text(
                   _train ? (si ? 'නුගේගොඩ දුම්රියපොළ' : 'Nugegoda station') : (si ? 'නුගේගොඩ හන්දිය' : 'Nugegoda Junction'),
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
               ]),
             ),
@@ -151,7 +169,7 @@ class _HomeScreenState extends State<HomeScreen> {
         Row(children: [
           Expanded(
             child: Text(s.t(_train ? 'trainsHere' : 'nextHere'),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           ),
           const Icon(Icons.circle, size: 9, color: Brand.ok),
           const SizedBox(width: 6),
@@ -169,12 +187,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(si ? b.$3 : b.$2, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                      Text(si ? b.$3 : b.$2, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                       Text(si ? b.$5 : b.$4, style: TextStyle(fontSize: 14, color: p.ink2)),
                     ]),
                   ),
                   Column(children: [
-                    Text('${b.$6}', style: headingStyle('en', size: 26, color: p.brandText)),
+                    Text('${b.$6}', style: headingStyle('en', size: 22, color: p.brandText)),
                     Text(si ? 'මිනි.' : 'min', style: TextStyle(fontSize: 13, color: p.ink2)),
                   ]),
                 ]),
@@ -190,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(si ? tr.$2 : tr.$1, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      Text(si ? tr.$2 : tr.$1, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                       Text(si ? tr.$4 : tr.$3, style: TextStyle(fontSize: 14, color: p.ink2)),
                       const SizedBox(height: 4),
                       Chip2(
@@ -200,7 +218,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ]),
                   ),
                   Column(children: [
-                    Text('${tr.$5}', style: headingStyle('en', size: 26, color: p.trainText)),
+                    Text('${tr.$5}', style: headingStyle('en', size: 22, color: p.trainText)),
                     Text(si ? 'මිනි.' : 'min', style: TextStyle(fontSize: 13, color: p.ink2)),
                   ]),
                 ]),
@@ -211,6 +229,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
 
-    return CurvedPage(headerHeight: 250, header: header, body: body);
+    return CurvedPage(headerHeight: 222, header: header, body: body);
   }
 }
