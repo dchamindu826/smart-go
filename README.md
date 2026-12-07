@@ -1,4 +1,11 @@
-# Live Bus Tracker – Demo
+# Smart Go – Live Bus Tracker
+
+| Folder | What it is |
+|---|---|
+| `/` (`server.js`, `public/`) | Live tracking server and web demo (below) |
+| [`apps/mobile`](apps/mobile/README.md) | Flutter passenger app for Android and iPhone, built by GitHub Actions |
+
+## Live tracking server and web demo
 
 One phone acts as the bus and streams its GPS. Passengers open the web page, set where they are waiting, and watch the bus move on the road with its live speed and an estimated arrival time.
 
