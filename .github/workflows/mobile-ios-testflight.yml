@@ -65,6 +65,11 @@ jobs:
             --build-number=${{ github.run_number }} \
             --dart-define=SERVER_URL="${SERVER_URL:-https://smart-go.example.com}"
 
+      # Every run is on a fresh Mac, so automatic signing makes a new development certificate
+      # each time and Apple's limit is soon reached. Revoke the ones earlier runs made.
+      - name: Free certificate slots
+        run: python3 tool/free_cert_slots.py
+
       # Xcode signs automatically using the API key: it creates or downloads the
       # certificate and provisioning profile in the cloud.
       - name: Archive
