@@ -16,7 +16,8 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/vehicle_marker.dart';
 
-/// Live map: follows one bus from the tracking server and estimates when it reaches you.
+/// Live map: every bus sharing its location, as dots when zoomed out and buses when zoomed in.
+/// Tap one (or type its number) to follow it and see when it reaches you.
 class LiveScreen extends StatefulWidget {
   const LiveScreen({super.key});
 
@@ -29,7 +30,10 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
 
   LiveService? _service;
   final _map = MapController();
-  final _busField = TextEditingController(text: AppConfig.defaultBusId);
+  final _busField = TextEditingController();
+
+  /// The bus being followed; null shows every bus without following one.
+  String? _selected;
   final _speed = SpeedSmoother();
 
   StreamSubscription<BusPosition>? _posSub;
@@ -48,12 +52,13 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
   bool _centredOnce = false;
   bool _centredOnMe = false;
 
-  /// Smooth movement of the bus between GPS updates, redrawn every frame while it moves.
-  VehicleMotion _motion = VehicleMotion();
+  /// Every live bus, each gliding smoothly between its GPS updates.
+  final _fleet = <String, VehicleMotion>{};
   final _frame = ValueNotifier<int>(0);
   late final Ticker _frames = createTicker((_) {
     _frame.value++;
-    if (!_motion.isMoving(DateTime.now())) _frames.stop();
+    final now = DateTime.now();
+    if (!_fleet.values.any((m) => m.isMoving(now))) _frames.stop();
   });
 
   @override
@@ -87,13 +92,21 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
     });
     _posSub = service.positions.listen(_onPosition);
     _offlineSub = service.offline.listen((id) {
-      if (mounted && id == _busField.text.trim()) setState(() => _busOffline = true);
+      if (!mounted) return;
+      setState(() {
+        _fleet.remove(id);
+        _liveBuses = [for (final b in _liveBuses) if (b.busId != id) b];
+        if (id == _selected) {
+          _busOffline = true;
+          _bus = null;
+        }
+      });
     });
     service.connect();
-    service.watch(_busField.text);
+    service.watchAll();
     _service = service;
     _bus = null;
-    _motion = VehicleMotion();
+    _fleet.clear();
     _centredOnce = false;
     _loadLiveBuses();
   }
@@ -102,7 +115,19 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
     final service = _service;
     if (service == null) return;
     final list = await fetchLiveBuses(service.serverUrl);
-    if (mounted) setState(() => _liveBuses = list);
+    if (!mounted) return;
+    setState(() {
+      _liveBuses = list;
+      // Buses the server no longer counts as live leave the map.
+      final live = {for (final b in list) b.busId};
+      _fleet.removeWhere((id, _) => !live.contains(id) && id != _selected);
+      // Buses the socket has not sent yet (or an older server without 'watch:all') still show.
+      for (final b in list) {
+        if (!_fleet.containsKey(b.busId)) {
+          _fleet[b.busId] = VehicleMotion()..add(b.lat, b.lng, speed: b.speed, heading: b.heading, accuracy: b.accuracy);
+        }
+      }
+    });
   }
 
   Future<void> _startMyLocation() async {
@@ -128,17 +153,30 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
 
   void _onPosition(BusPosition pos) {
     if (!mounted) return;
+    final isNew = !_fleet.containsKey(pos.busId);
+    (_fleet[pos.busId] ??= VehicleMotion())
+        .add(pos.lat, pos.lng, speed: pos.speed, heading: pos.heading, accuracy: pos.accuracy);
+    if (!_frames.isActive) _frames.start();
+    if (isNew && !_liveBuses.any((b) => b.busId == pos.busId)) {
+      setState(() => _liveBuses = [..._liveBuses, pos]..sort((a, b) => a.busId.compareTo(b.busId)));
+    }
+    if (pos.busId != _selected) return;
     setState(() {
       _busOffline = false;
       _bus = pos;
       _smoothSpeed = _speed.add(pos.speed);
     });
-    _motion.add(pos.lat, pos.lng, speed: pos.speed, heading: pos.heading, accuracy: pos.accuracy);
-    if (!_frames.isActive) _frames.start();
-    final point = LatLng(pos.lat, pos.lng);
     if (!_centredOnce) {
       _centredOnce = true;
-      _map.move(point, 16);
+      _moveTo(LatLng(pos.lat, pos.lng), 16);
+    }
+  }
+
+  void _moveTo(LatLng point, double zoom) {
+    try {
+      _map.move(point, zoom);
+    } catch (_) {
+      // The map is not on screen yet.
     }
   }
 
@@ -150,13 +188,27 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
 
   void _track() {
     FocusScope.of(context).unfocus();
+    final id = _busField.text.trim();
+    final at = _fleet[id]?.at(DateTime.now());
     setState(() {
-      _bus = null;
-      _motion = VehicleMotion();
+      _selected = id.isEmpty ? null : id;
+      _bus = _liveBuses.where((b) => b.busId == id).firstOrNull;
       _busOffline = false;
-      _centredOnce = false;
+      _smoothSpeed = null;
+      _centredOnce = at != null;
     });
-    _service?.watch(_busField.text);
+    // Zoom in on the bus straight away when it is already on the map.
+    if (at != null) _moveTo(LatLng(at.lat, at.lng), 16);
+  }
+
+  /// Stop following: show every bus again.
+  void _clearSelection() {
+    _busField.clear();
+    setState(() {
+      _selected = null;
+      _bus = null;
+      _busOffline = false;
+    });
   }
 
   @override
@@ -200,7 +252,6 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
           ),
         ),
     ];
-    final busLabel = _busField.text.trim();
 
 
     String? eta;
@@ -232,23 +283,34 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                 child: TileLayer(urlTemplate: AppConfig.tileUrl, userAgentPackageName: AppConfig.packageName),
               ),
               MarkerLayer(markers: markers),
-              // Only this layer redraws every frame while the bus glides.
-              if (bus != null)
-                ValueListenableBuilder<int>(
-                  valueListenable: _frame,
-                  builder: (context, _, __) {
-                    final at = _motion.at(DateTime.now());
-                    if (at == null) return const SizedBox.shrink();
-                    return MarkerLayer(markers: [
-                      Marker(
-                        point: LatLng(at.lat, at.lng),
-                        width: vehicleMarkerBox,
-                        height: vehicleMarkerBox,
-                        child: VehicleMarker(heading: at.heading, lightsOn: dark, label: busLabel),
-                      ),
-                    ]);
-                  },
-                ),
+              // Every live bus. Only this layer redraws every frame while buses glide.
+              ValueListenableBuilder<int>(
+                valueListenable: _frame,
+                builder: (context, _, __) {
+                  final now = DateTime.now();
+                  // The followed bus is drawn last, on top of the others.
+                  final ids = _fleet.keys.toList()
+                    ..sort((a, b) => (a == _selected ? 1 : 0) - (b == _selected ? 1 : 0));
+                  return MarkerLayer(markers: [
+                    for (final id in ids)
+                      if (_fleet[id]!.at(now) case final at?)
+                        Marker(
+                          point: LatLng(at.lat, at.lng),
+                          width: vehicleMarkerBox,
+                          height: vehicleMarkerBox,
+                          child: GestureDetector(
+                            onTap: () => follow(id),
+                            child: VehicleMarker(
+                              heading: at.heading,
+                              lightsOn: dark,
+                              label: id,
+                              selected: id == _selected,
+                            ),
+                          ),
+                        ),
+                  ]);
+                },
+              ),
               RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
             ],
           ),
@@ -321,7 +383,7 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                           avatar: const Icon(Icons.directions_bus_rounded, size: 18, color: Colors.white),
                           label: Text(b.busId,
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-                          backgroundColor: b.busId == _busField.text.trim() ? Brand.navy : Brand.blue,
+                          backgroundColor: b.busId == _selected ? Brand.navy : Brand.blue,
                           side: BorderSide.none,
                           shape: const StadiumBorder(),
                           onPressed: () => follow(b.busId),
@@ -336,7 +398,8 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
           Positioned(
             left: 16,
             right: 16,
-            bottom: 104,
+            // Above the navigation bar (and the "Sharing as bus" bar when it shows).
+            bottom: MediaQuery.of(context).padding.bottom + 12,
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -344,7 +407,18 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                 borderRadius: BorderRadius.circular(24),
                 boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 8))],
               ),
-              child: bus == null
+              child: _selected == null && _status == LiveStatus.connected
+                  ? Row(children: [
+                      Icon(Icons.touch_app_rounded, color: p.brandText),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _fleet.isEmpty ? s.t('noLiveBuses') : s.liveBusesTap(_fleet.length),
+                          style: TextStyle(fontSize: 16, color: p.ink2),
+                        ),
+                      ),
+                    ])
+                  : bus == null
                   ? Row(children: [
                       if (_status != LiveStatus.offline && !_busOffline)
                         const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
@@ -378,7 +452,7 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                     ])
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        RouteBadge(_busField.text),
+                        RouteBadge(_selected ?? ''),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -387,6 +461,12 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                           ]),
                         ),
                         Chip2('${s.t('live')} · ${ago ?? 0} ${s.t('secondsAgo')}', color: Brand.ok),
+                        IconButton(
+                          tooltip: s.t('showAllBuses'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _clearSelection,
+                          icon: Icon(Icons.close_rounded, color: p.ink3),
+                        ),
                       ]),
                       const SizedBox(height: 12),
                       Row(children: [

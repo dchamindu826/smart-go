@@ -17,6 +17,12 @@ class S {
       ? 'පසුගිය දින 30 ගමන් $tripsකින් · මිනි. 10කට පෙර යාවත්කාලීන විය'
       : 'Past 30 days · $trips trips · updated 10 min ago';
 
+  String liveBusesTap(int n) => isSi
+      ? 'බස් $n ක් සජීවීව යනවා · බලන්න එකක් ඔබන්න'
+      : n == 1
+          ? '1 bus live now · tap it to follow'
+          : '$n buses live now · tap one to follow';
+
   String stopsAway(int n) => isSi ? 'නැවතුම් $n' : (n == 1 ? '1 stop' : '$n stops');
 
   static const Map<String, Map<String, String>> _strings = {
@@ -113,6 +119,9 @@ class S {
       'save': 'Save',
       'cancel': 'Cancel',
       'testing': 'Testing',
+      'sharingAs': 'Sharing as bus',
+      'open': 'Open',
+      'showAllBuses': 'Show all buses',
       'passengerView': 'What passengers see',
       'waitingServer': 'Waiting for the server…',
       'receivedAgo': 'Received {s} s ago',
@@ -288,6 +297,9 @@ class S {
       'save': 'සුරකින්න',
       'cancel': 'අවලංගු කරන්න',
       'testing': 'පරීක්ෂාව',
+      'sharingAs': 'බස් එක ලෙස බෙදාගන්නවා:',
+      'open': 'විවෘත කරන්න',
+      'showAllBuses': 'සියලු බස් පෙන්වන්න',
       'passengerView': 'මගීන්ට පෙනෙන විදිහ',
       'waitingServer': 'සේවාදායකය එනතුරු…',
       'receivedAgo': 'තත්. {s}කට පෙර ලැබුණා',

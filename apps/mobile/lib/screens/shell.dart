@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../data/sample_data.dart';
+import '../services/bus_share_service.dart';
 import '../services/saved.dart';
 import '../services/trips.dart';
 import '../theme.dart';
+import 'bus_mode_screen.dart';
 import 'home_screen.dart';
 import 'live_screen.dart';
 import 'profile_screen.dart';
@@ -112,11 +114,19 @@ class _AppShellState extends State<AppShell> {
       child: Scaffold(
         extendBody: true,
         body: IndexedStack(index: _tab, children: screens),
-        bottomNavigationBar: _BottomNav(
+        bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+          // While this phone shares a bus, a bar says so on every screen; tap it to open bus mode.
+          ValueListenableBuilder<BusShareService?>(
+            valueListenable: BusShareService.active,
+            builder: (context, sharing, _) =>
+                sharing == null ? const SizedBox.shrink() : _SharingBar(busId: sharing.busId),
+          ),
+          _BottomNav(
           index: _tab,
           items: items,
           onTap: (i) => setState(() => _tab = i),
         ),
+        ]),
       ),
     );
   }
@@ -189,6 +199,43 @@ class _BottomNav extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Sharing as bus 138" bar shown above the navigation while bus mode runs in the background.
+class _SharingBar extends StatelessWidget {
+  const _SharingBar({required this.busId});
+
+  final String busId;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context).s;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Material(
+        color: Brand.navy,
+        borderRadius: BorderRadius.circular(16),
+        elevation: 6,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BusModeScreen())),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(children: [
+              const Icon(Icons.share_location_rounded, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('${s.t('sharingAs')} $busId',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+              ),
+              Text(s.t('open'), style: TextStyle(color: Colors.white.withValues(alpha: 0.85))),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white),
+            ]),
           ),
         ),
       ),

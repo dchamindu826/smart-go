@@ -58,6 +58,7 @@ class LiveService {
   final String _url;
   io.Socket? _socket;
   String? _busId;
+  bool _all = false;
 
   final _positions = StreamController<BusPosition>.broadcast();
   final _status = StreamController<LiveStatus>.broadcast();
@@ -90,13 +91,17 @@ class LiveService {
     socket.onConnect((_) {
       _status.add(LiveStatus.connected);
       final id = _busId;
-      if (id != null) socket.emit('watch', id);
+      if (_all) {
+        socket.emit('watch:all');
+      } else if (id != null) {
+        socket.emit('watch', id);
+      }
     });
     socket.onDisconnect((_) => _status.add(LiveStatus.offline));
     socket.onConnectError((_) => _status.add(LiveStatus.offline));
     socket.on('position', (data) {
       final pos = BusPosition.fromJson(data);
-      if (pos != null && (_busId == null || pos.busId == _busId)) _positions.add(pos);
+      if (pos != null && (_all || _busId == null || pos.busId == _busId)) _positions.add(pos);
     });
     socket.on('bus:offline', (data) {
       final id = data is Map ? '${data['busId'] ?? ''}' : '';
@@ -108,9 +113,18 @@ class LiveService {
 
   /// Follow one bus. The server sends its last known position straight away.
   void watch(String busId) {
+    _all = false;
     _busId = busId.trim();
     final socket = _socket;
     if (socket != null && socket.connected) socket.emit('watch', _busId);
+  }
+
+  /// Every live bus: the server sends what is live now, then every update from every bus.
+  void watchAll() {
+    _all = true;
+    _busId = null;
+    final socket = _socket;
+    if (socket != null && socket.connected) socket.emit('watch:all');
   }
 
   void dispose() {

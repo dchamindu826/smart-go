@@ -45,7 +45,26 @@ class _BusModeScreenState extends State<BusModeScreen> {
       _busId.text = app.lastBusId;
       _key.text = app.busKey;
       _filled = true;
+      // Sharing carries on outside this screen: pick it up again when coming back.
+      final running = BusShareService.current;
+      if (running != null && running.status != ShareStatus.idle) {
+        _busId.text = running.busId;
+        _simulate = running.simulator != null;
+        _attach(running);
+      }
     }
+  }
+
+  void _attach(BusShareService service) {
+    _sub?.cancel();
+    _sub = service.changes.listen((_) {
+      if (mounted) setState(() {});
+    });
+    _clock?.cancel();
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    _service = service;
   }
 
   Future<void> _start() async {
@@ -89,15 +108,9 @@ class _BusModeScreenState extends State<BusModeScreen> {
       notificationText: s.t('bgSharing'),
       simulator: simulator,
     );
-    _sub = service.changes.listen((_) {
-      if (mounted) setState(() {});
-    });
-    _clock?.cancel();
-    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
+    BusShareService.current = service;
     setState(() {
-      _service = service;
+      _attach(service);
       _error = null;
     });
     await service.start();
@@ -142,12 +155,9 @@ class _BusModeScreenState extends State<BusModeScreen> {
 
   @override
   void dispose() {
+    // Leaving this screen does not stop sharing; only the Stop button does.
     _clock?.cancel();
     _sub?.cancel();
-    final service = _service;
-    if (service != null) {
-      service.stop().whenComplete(service.dispose);
-    }
     _busId.dispose();
     _key.dispose();
     super.dispose();

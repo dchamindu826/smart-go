@@ -53,4 +53,20 @@ void main() {
     final p = m.at(t0.add(const Duration(seconds: 2)))!;
     expect(p.lat, 7.2000);
   });
+
+  test('sideways GPS jumps are damped so the bus keeps its lane', () {
+    final m = VehicleMotion();
+    var t = t0;
+    m.add(6.9000, 79.9000, speed: 10, heading: 0, now: t);
+    var maxSide = 0.0;
+    for (var i = 1; i <= 20; i++) {
+      t = t.add(const Duration(seconds: 2));
+      // Driving north at 10 m/s with the GPS swinging 8 m east and west.
+      final side = (i.isOdd ? 8 : -8) / (111320 * 0.9927);
+      m.add(6.9000 + i * 20 / 111320, 79.9000 + side, speed: 10, heading: 0, now: t);
+      final p = m.at(t.add(const Duration(seconds: 2)))!;
+      maxSide = [maxSide, ((p.lng - 79.9000) * 111320 * 0.9927).abs()].reduce((a, b) => a > b ? a : b);
+    }
+    expect(maxSide, lessThan(4));
+  });
 }

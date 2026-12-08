@@ -14,7 +14,17 @@ const double vehicleMarkerBox = 140;
 /// - zoomed in: the vehicle seen from above, turned to its heading, sized to the zoom;
 /// - at night (dark map): headlight beams, lamps, tail lights and a lit cabin.
 class VehicleMarker extends StatelessWidget {
-  const VehicleMarker({super.key, required this.heading, required this.lightsOn, this.train = false, this.label});
+  const VehicleMarker({
+    super.key,
+    required this.heading,
+    required this.lightsOn,
+    this.train = false,
+    this.label,
+    this.selected = false,
+  });
+
+  /// The vehicle being followed: drawn a little larger, with its number always shown.
+  final bool selected;
 
   final double? heading;
   final bool lightsOn;
@@ -34,7 +44,7 @@ class VehicleMarker extends StatelessWidget {
     // 26 px long at zoom 13.5, growing to 54 px at street level (zoom 18 and closer).
     final length = (26 + (zoom - dotBelowZoom) * 6.2).clamp(26.0, 54.0);
     final width = train ? length * 32 / 110 : length * 0.4;
-    return Center(
+    final vehicle = Center(
       child: Transform.rotate(
         angle: (heading ?? 0) * math.pi / 180,
         child: SizedBox(
@@ -99,6 +109,15 @@ class VehicleMarker extends StatelessWidget {
         ),
       ),
     );
+    if (label == null) return vehicle;
+    // Number under the vehicle, kept upright whatever the heading.
+    return Stack(alignment: Alignment.center, children: [
+      vehicle,
+      Positioned(
+        top: vehicleMarkerBox / 2 + length / 2 + 2,
+        child: _NumberTag(label!, color: train ? Brand.purple : (selected ? Brand.navy : Brand.blue)),
+      ),
+    ]);
   }
 
   Widget _lamp(Color core, Color glow, double length) {
@@ -119,8 +138,8 @@ class VehicleMarker extends StatelessWidget {
     return Center(
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Container(
-          width: 18,
-          height: 18,
+          width: selected ? 22 : 18,
+          height: selected ? 22 : 18,
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,
@@ -133,14 +152,29 @@ class VehicleMarker extends StatelessWidget {
         ),
         if (label != null) ...[
           const SizedBox(width: 4),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8)),
-            child: Text(label!,
-                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
-          ),
+          _NumberTag(label!, color: selected ? Brand.navy : color),
         ],
       ]),
+    );
+  }
+}
+
+class _NumberTag extends StatelessWidget {
+  const _NumberTag(this.text, {required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white, width: 1.5),
+      ),
+      child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
     );
   }
 }

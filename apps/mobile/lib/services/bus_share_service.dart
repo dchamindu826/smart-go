@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -10,8 +12,10 @@ import 'eta.dart';
 
 enum ShareStatus { idle, connecting, waitingGps, sharing, reconnecting, wrongKey }
 
-/// Turns this phone into a bus: reads GPS and sends 'bus:update' to the server every 2 s,
-/// the same messages that public/bus.html sends.
+/// Turns this phone into a bus: reads GPS and sends its position to the server every 2 s.
+/// Updates go as short HTTP requests (POST /api/bus/update), which phones keep sending with
+/// the screen off more reliably than an open socket; servers without that endpoint get the
+/// same 'bus:update' socket messages that public/bus.html sends.
 ///
 /// Keeps working when the screen is locked or another app is open:
 /// on Android it runs as a foreground service with a notification,
@@ -39,6 +43,19 @@ class BusShareService {
   final String notificationText;
 
   static const _sendEvery = Duration(seconds: 2);
+
+  /// The bus this phone is sharing, if any. Sharing carries on when you leave bus mode,
+  /// and the app shows a "Sharing as bus …" bar until it is stopped.
+  static final active = ValueNotifier<BusShareService?>(null);
+  static BusShareService? get current => active.value;
+  static set current(BusShareService? value) => active.value = value;
+
+  bool _http = true;
+  bool _posting = false;
+  int _failures = 0;
+  final HttpClient _client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 6)
+    ..idleTimeout = const Duration(seconds: 30);
 
   io.Socket? _socket;
   StreamSubscription<Position>? _gps;
@@ -83,11 +100,12 @@ class BusShareService {
       _updateStatus();
       _send();
     });
+    // With HTTP updates the socket only shows "connected" at the start; its drops do not matter.
     socket.onConnectError((_) {
-      if (_status != ShareStatus.idle && _status != ShareStatus.wrongKey) _set(ShareStatus.reconnecting);
+      if (!_http && _status != ShareStatus.idle && _status != ShareStatus.wrongKey) _set(ShareStatus.reconnecting);
     });
     socket.onDisconnect((_) {
-      if (_status != ShareStatus.idle) _set(ShareStatus.reconnecting);
+      if (!_http && _status != ShareStatus.idle) _set(ShareStatus.reconnecting);
     });
     socket.on('bus:error', (code) {
       if (code == 'wrong-key') _set(ShareStatus.wrongKey);
@@ -206,23 +224,74 @@ class BusShareService {
     if (_status != ShareStatus.sharing) _updateStatus();
   }
 
+  Map<String, Object?> _body(Position fix) => {
+        'busId': busId,
+        'key': busKey,
+        'lat': fix.latitude,
+        'lng': fix.longitude,
+        if (speedMps != null) 'speed': speedMps!.clamp(0, 60),
+        if (_heading != null) 'heading': _heading,
+        'accuracy': fix.accuracy,
+      };
+
   void _send() {
     final fix = _latest;
+    if (fix == null || _status == ShareStatus.idle) return;
+    if (_http) {
+      _sendHttp(fix);
+      return;
+    }
     final socket = _socket;
-    if (fix == null || socket == null || !socket.connected) return;
-    socket.emit('bus:update', {
-      'busId': busId,
-      'key': busKey,
-      'lat': fix.latitude,
-      'lng': fix.longitude,
-      if (speedMps != null) 'speed': speedMps!.clamp(0, 60),
-      if (_heading != null) 'heading': _heading,
-      'accuracy': fix.accuracy,
-    });
+    if (socket == null || !socket.connected) return;
+    socket.emit('bus:update', _body(fix));
+    _sentOk();
+  }
+
+  Future<void> _sendHttp(Position fix) async {
+    if (_posting) return; // the last one is still on its way
+    _posting = true;
+    try {
+      final code = await _post('/api/bus/update', _body(fix));
+      if (code == 200) {
+        _failures = 0;
+        _sentOk();
+      } else if (code == 403) {
+        _set(ShareStatus.wrongKey);
+      } else if (code == 404) {
+        _http = false; // an older server: use the socket instead
+        _send();
+      } else {
+        _failed();
+      }
+    } catch (_) {
+      _failed();
+    } finally {
+      _posting = false;
+    }
+  }
+
+  Future<int> _post(String path, Map<String, Object?> body) async {
+    final base = serverUrl.endsWith('/') ? serverUrl.substring(0, serverUrl.length - 1) : serverUrl;
+    final request = await _client.postUrl(Uri.parse('$base$path')).timeout(const Duration(seconds: 8));
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close().timeout(const Duration(seconds: 8));
+    await response.drain<void>();
+    return response.statusCode;
+  }
+
+  void _sentOk() {
     sent += 1;
     lastSentAt = DateTime.now();
     if (_status != ShareStatus.sharing && _status != ShareStatus.wrongKey) _set(ShareStatus.sharing);
     if (!_changes.isClosed) _changes.add(_status);
+  }
+
+  void _failed() {
+    _failures += 1;
+    if (_failures >= 2 && _status != ShareStatus.wrongKey && _status != ShareStatus.idle) {
+      _set(ShareStatus.reconnecting);
+    }
   }
 
   static double _bearing(Position a, Position b) {
@@ -239,6 +308,14 @@ class BusShareService {
     await _gps?.cancel();
     final socket = _socket;
     if (socket != null && socket.connected) socket.emit('bus:stop', {'busId': busId, 'key': busKey});
+    if (_http) {
+      try {
+        await _post('/api/bus/stop', {'busId': busId, 'key': busKey}).timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // The server forgets the bus after a minute anyway.
+      }
+    }
+    if (identical(current, this)) current = null;
     // Give the stop message a moment to leave before closing the connection.
     await Future<void>.delayed(const Duration(milliseconds: 300));
     socket?.dispose();
@@ -251,6 +328,8 @@ class BusShareService {
     _simTimer?.cancel();
     _gps?.cancel();
     _socket?.dispose();
+    _client.close(force: true);
+    if (identical(current, this)) current = null;
     _changes.close();
   }
 }

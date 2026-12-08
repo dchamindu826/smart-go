@@ -25,6 +25,9 @@ class VehicleMotion {
   /// How far past the last update the vehicle keeps moving on its own.
   static const coast = Duration(milliseconds: 2500);
 
+  /// Share of a sideways jump taken per update (the rest is treated as GPS error).
+  static const sideways = 0.3;
+
   double? _fromLat, _fromLng, _toLat, _toLng;
   double? _fromHeading, _toHeading;
   DateTime? _start;
@@ -36,6 +39,7 @@ class VehicleMotion {
 
   /// Adds a GPS update. [speed] is in m/s, [heading] in degrees, [accuracy] in metres.
   void add(double lat, double lng, {double? speed, double? heading, double? accuracy, DateTime? now}) {
+
     final t = now ?? DateTime.now();
     final current = at(t);
     final moving = (speed ?? 0) >= 1.0;
@@ -72,6 +76,24 @@ class VehicleMotion {
       _fromHeading = _toHeading = heading ?? current.heading;
       _start = t;
       return;
+    }
+
+    // Sideways GPS error makes a bus slide from lane to lane. Along the direction of travel
+    // the new point is taken as it is; sideways, only part of the change is taken each time,
+    // so the bus holds a steady line. Real turns still follow, because the heading turns too.
+    final h = moving ? (heading ?? current.heading) : null;
+    if (h != null && _toLat != null) {
+      final rad = h * math.pi / 180;
+      final cosLat = math.cos(_toLat! * math.pi / 180);
+      final dn = (lat - _toLat!) * 111320;
+      final de = (lng - _toLng!) * 111320 * cosLat;
+      final along = dn * math.cos(rad) + de * math.sin(rad);
+      final side = -dn * math.sin(rad) + de * math.cos(rad);
+      final keptSide = side * sideways;
+      final fn = along * math.cos(rad) - keptSide * math.sin(rad);
+      final fe = along * math.sin(rad) + keptSide * math.cos(rad);
+      lat = _toLat! + fn / 111320;
+      lng = _toLng! + fe / (111320 * cosLat);
     }
 
     _fromLat = current.lat;

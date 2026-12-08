@@ -15,6 +15,7 @@ const BUS_KEY = (process.env.BUS_KEY || '').trim();
 
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '4kb' }));
 app.get('/health', (_req, res) => res.json({ ok: true, busKeyRequired: Boolean(BUS_KEY) }));
 
 // Buses that sent a position recently, newest first. Used by the app's live bus list.
@@ -42,8 +43,59 @@ function isNum(n, min, max) {
   return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 }
 
+function keyMatches(msg) {
+  return !BUS_KEY || (msg && msg.key === BUS_KEY);
+}
+
+/** Saves and passes on a bus position. Returns null, or why it was refused. */
+function busUpdate(msg) {
+  if (!msg || typeof msg !== 'object') return 'bad-request';
+  const busId = cleanBusId(msg.busId);
+  if (!busId) return 'bad-request';
+  if (!keyMatches(msg)) return 'wrong-key';
+  if (!isNum(msg.lat, -90, 90) || !isNum(msg.lng, -180, 180)) return 'bad-request';
+  const position = {
+    busId,
+    lat: msg.lat,
+    lng: msg.lng,
+    speed: isNum(msg.speed, 0, 60) ? msg.speed : null, // metres per second
+    heading: isNum(msg.heading, 0, 360) ? msg.heading : null,
+    accuracy: isNum(msg.accuracy, 0, 10000) ? msg.accuracy : null,
+    ts: Date.now()
+  };
+  lastPositions.set(busId, position);
+  // Passengers following this bus, and passengers watching every bus on the map.
+  io.to('bus:' + busId).to('all').emit('position', position);
+  return null;
+}
+
+/** Takes a bus off the map. Returns null, or why it was refused. */
+function busStop(msg) {
+  if (!msg || typeof msg !== 'object') return 'bad-request';
+  const busId = cleanBusId(msg.busId);
+  if (!busId) return 'bad-request';
+  if (!keyMatches(msg)) return 'wrong-key';
+  lastPositions.delete(busId);
+  io.to('bus:' + busId).to('all').emit('bus:offline', { busId });
+  return null;
+}
+
+// Bus phones can also send over plain HTTP. Phones keep these short requests going
+// with the screen off more reliably than a socket that must stay open.
+app.post('/api/bus/update', (req, res) => {
+  const error = busUpdate(req.body);
+  if (!error) return res.json({ ok: true });
+  res.status(error === 'wrong-key' ? 403 : 400).json({ ok: false, error });
+});
+
+app.post('/api/bus/stop', (req, res) => {
+  const error = busStop(req.body);
+  if (!error) return res.json({ ok: true });
+  res.status(error === 'wrong-key' ? 403 : 400).json({ ok: false, error });
+});
+
 io.on('connection', (socket) => {
-  // Passenger subscribes to one bus.
+  // Passenger follows one bus.
   socket.on('watch', (rawId) => {
     const busId = cleanBusId(rawId);
     if (!busId) return;
@@ -55,40 +107,26 @@ io.on('connection', (socket) => {
     if (last) socket.emit('position', last);
   });
 
-  function keyOk(msg) {
-    if (!BUS_KEY) return true;
-    if (msg && msg.key === BUS_KEY) return true;
-    socket.emit('bus:error', 'wrong-key');
-    return false;
-  }
+  // Passenger map showing every live bus. Sends what is live now, then every update.
+  socket.on('watch:all', () => {
+    for (const room of socket.rooms) {
+      if (room.startsWith('bus:')) socket.leave(room);
+    }
+    socket.join('all');
+    const now = Date.now();
+    for (const pos of lastPositions.values()) {
+      if (now - pos.ts <= LIVE_FOR_MS) socket.emit('position', pos);
+    }
+  });
 
   // Bus phone sends its position.
   socket.on('bus:update', (msg) => {
-    if (!msg || typeof msg !== 'object') return;
-    const busId = cleanBusId(msg.busId);
-    if (!busId || !keyOk(msg)) return;
-    if (!isNum(msg.lat, -90, 90) || !isNum(msg.lng, -180, 180)) return;
-
-    const position = {
-      busId,
-      lat: msg.lat,
-      lng: msg.lng,
-      speed: isNum(msg.speed, 0, 60) ? msg.speed : null, // metres per second
-      heading: isNum(msg.heading, 0, 360) ? msg.heading : null,
-      accuracy: isNum(msg.accuracy, 0, 10000) ? msg.accuracy : null,
-      ts: Date.now()
-    };
-    lastPositions.set(busId, position);
-    io.to('bus:' + busId).emit('position', position);
+    if (busUpdate(msg) === 'wrong-key') socket.emit('bus:error', 'wrong-key');
   });
 
   // Bus phone stops sharing: passengers see it go offline at once.
   socket.on('bus:stop', (msg) => {
-    if (!msg || typeof msg !== 'object') return;
-    const busId = cleanBusId(msg.busId);
-    if (!busId || !keyOk(msg)) return;
-    lastPositions.delete(busId);
-    io.to('bus:' + busId).emit('bus:offline', { busId });
+    if (busStop(msg) === 'wrong-key') socket.emit('bus:error', 'wrong-key');
   });
 });
 

@@ -146,7 +146,7 @@ async function main() {
   let sinceSend = 0;
   let sent = 0;
 
-  setInterval(() => {
+  const timer = setInterval(() => {
     // Driving.
     if (dwell > 0) {
       dwell -= step;
@@ -212,6 +212,7 @@ async function main() {
   }, (step * 1000) / clockSpeed);
 
   const stop = () => {
+    clearInterval(timer);
     console.log('\nStopping: the bus leaves the map.');
     if (socket.connected) socket.emit('bus:stop', { busId, key });
     setTimeout(() => process.exit(0), 300);
