@@ -48,6 +48,9 @@ class BusShareService {
   double? _heading;
 
   int sent = 0;
+
+  /// When the last update left this phone; shown in bus mode to check sharing kept going.
+  DateTime? lastSentAt;
   double? speedMps;
   double? accuracy;
 
@@ -115,6 +118,9 @@ class BusShareService {
         ));
       });
       _timer = Timer.periodic(_sendEvery, (_) => _send());
+      // The pretend drive does not use these GPS readings, but listening keeps the app running
+      // with the screen off: Android's location service and iPhone's background location.
+      _gps = Geolocator.getPositionStream(locationSettings: _settings()).listen((_) {}, onError: (_) {});
       return;
     }
 
@@ -128,7 +134,7 @@ class BusShareService {
       // No last position: wait for the GPS.
     }
 
-    _gps = Geolocator.getPositionStream(locationSettings: _settings()).listen(_onFix);
+    _gps = Geolocator.getPositionStream(locationSettings: _settings()).listen(_onFix, onError: (_) {});
     _timer = Timer.periodic(_sendEvery, (_) => _send());
   }
 
@@ -151,6 +157,7 @@ class BusShareService {
             notificationText: '$notificationText · $busId',
             notificationChannelName: 'Bus location sharing',
             enableWakeLock: true,
+            enableWifiLock: true,
             setOngoing: true,
           ),
         );
@@ -213,6 +220,7 @@ class BusShareService {
       'accuracy': fix.accuracy,
     });
     sent += 1;
+    lastSentAt = DateTime.now();
     if (_status != ShareStatus.sharing && _status != ShareStatus.wrongKey) _set(ShareStatus.sharing);
     if (!_changes.isClosed) _changes.add(_status);
   }

@@ -40,6 +40,10 @@ def patch_android() -> None:
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.WAKE_LOCK",
+        # Shows the "Sharing this bus location" notification on Android 13 and later.
+        "android.permission.POST_NOTIFICATIONS",
+        # Lets bus mode ask to be left out of battery saving, so sharing does not stop with the screen off.
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
     ]
     for name in permissions:
         if f'"{name}"' not in text:
