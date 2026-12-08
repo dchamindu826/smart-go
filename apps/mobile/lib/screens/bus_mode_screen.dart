@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../app_state.dart';
+import '../data/sample_data.dart';
 import '../services/bus_share_service.dart';
+import '../services/drive_simulator.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -24,6 +26,11 @@ class _BusModeScreenState extends State<BusModeScreen> {
   String? _error;
   bool _filled = false;
 
+  /// Testing without travelling: drive a pretend bus along a sample route.
+  bool _simulate = false;
+  String _simRoute = '138';
+  bool _preparing = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -38,16 +45,29 @@ class _BusModeScreenState extends State<BusModeScreen> {
   Future<void> _start() async {
     final app = AppScope.of(context);
     final s = app.s;
+    // A pretend drive can run without typing a number: it uses the route number.
+    if (_simulate && _busId.text.trim().isEmpty) _busId.text = _simRoute;
     final id = _busId.text.trim();
     if (!RegExp(r'^[A-Za-z0-9_-]{1,20}$').hasMatch(id)) {
       setState(() => _error = s.t('busNumber'));
       return;
     }
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
-    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-      setState(() => _error = s.t('locDenied'));
-      return;
+    DriveSimulator? simulator;
+    if (_simulate) {
+      setState(() => _preparing = true);
+      final route = busRoutes.firstWhere((r) => r.number == _simRoute);
+      final halts = [for (final st in route.stops) (placeById(st.place).lat, placeById(st.place).lng)];
+      final path = await roadPath(halts);
+      if (!mounted) return;
+      setState(() => _preparing = false);
+      simulator = DriveSimulator(path, halts);
+    } else {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+        setState(() => _error = s.t('locDenied'));
+        return;
+      }
     }
     await app.setLastBusId(id);
     await app.setBusKey(_key.text);
@@ -57,6 +77,7 @@ class _BusModeScreenState extends State<BusModeScreen> {
       busKey: _key.text.trim(),
       notificationTitle: s.t('appName'),
       notificationText: s.t('bgSharing'),
+      simulator: simulator,
     );
     _sub = service.changes.listen((_) {
       if (mounted) setState(() {});
@@ -158,6 +179,39 @@ class _BusModeScreenState extends State<BusModeScreen> {
         ),
         const SizedBox(height: 8),
         Text('${s.t('serverAddress')}: ${app.serverUrl}', style: TextStyle(fontSize: 12, color: p.ink3)),
+        const SizedBox(height: 12),
+        // Pretend drive, to check the live map without anyone travelling.
+        SoftCard(
+          padding: const EdgeInsets.fromLTRB(4, 4, 12, 8),
+          child: Column(children: [
+            SwitchListTile(
+              value: _simulate,
+              onChanged: running ? null : (v) => setState(() => _simulate = v),
+              secondary: const Icon(Icons.route_rounded),
+              title: Text(s.t('simulate'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(s.t('simulateSub')),
+            ),
+            if (_simulate)
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: Row(children: [
+                  Text(s.t('simRoute'), style: TextStyle(color: p.ink2)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DropdownButton<String>(
+                      value: _simRoute,
+                      isExpanded: true,
+                      onChanged: running ? null : (v) => setState(() => _simRoute = v ?? _simRoute),
+                      items: [
+                        for (final r in busRoutes.where((r) => r.stops.last.minutes <= 120))
+                          DropdownMenuItem(value: r.number, child: Text('${r.number} · ${r.title(s.isSi)}', overflow: TextOverflow.ellipsis)),
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+          ]),
+        ),
         if (_error != null) ...[
           const SizedBox(height: 8),
           Text(_error!, style: const TextStyle(color: Brand.bad, fontWeight: FontWeight.w600)),
@@ -189,9 +243,12 @@ class _BusModeScreenState extends State<BusModeScreen> {
             backgroundColor: running ? Brand.bad : Brand.blue,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           ),
-          onPressed: running ? _stop : _start,
-          icon: Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
-          label: Text(s.t(running ? 'stop' : 'start'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          onPressed: _preparing ? null : (running ? _stop : _start),
+          icon: _preparing
+              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
+              : Icon(running ? Icons.stop_rounded : Icons.play_arrow_rounded),
+          label: Text(s.t(running ? 'stop' : (_simulate ? 'startSim' : 'start')),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         ),
       ],
     );

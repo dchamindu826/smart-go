@@ -44,6 +44,20 @@ Use the https link it prints:
 
 No phone handy? Tick **Simulate movement** on the bus page to test indoors.
 
+## Test without travelling: a simulated bus
+
+`tools/simulate-bus.js` drives a pretend bus along real roads and sends the same updates as
+the app's bus mode, with stops at halts, traffic, GPS noise and the odd late update.
+
+```bash
+npm install
+npm run simulate -- --server https://your-server.lk --route 138 --key YOUR_BUS_KEY
+```
+
+Then open the app's Live tab and track bus 138. Options: `--route 138|177|100`, `--bus <id>`,
+`--speed 3` (three times as fast), `--clean` (no GPS noise). Ctrl+C takes the bus off the map.
+The app has the same thing: Me → Share my location as a bus → Simulate a drive.
+
 ## How the ETA works
 
 1. The road route from the bus to your stop comes from the public OSRM router (`router.project-osrm.org`).

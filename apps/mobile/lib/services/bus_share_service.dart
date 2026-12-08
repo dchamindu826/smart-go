@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import 'drive_simulator.dart';
 import 'eta.dart';
 
 enum ShareStatus { idle, connecting, waitingGps, sharing, reconnecting, wrongKey }
@@ -22,7 +23,14 @@ class BusShareService {
     this.busKey = '',
     this.notificationTitle = 'Smart Go',
     this.notificationText = 'Sharing this bus location',
+    this.simulator,
   });
+
+  /// When set, positions come from this pretend drive instead of the phone's GPS (for testing).
+  final DriveSimulator? simulator;
+  Timer? _simTimer;
+  int _simTicks = 0;
+  final _simRandom = math.Random();
 
   final String serverUrl;
   final String busId;
@@ -83,6 +91,32 @@ class BusShareService {
     });
     _socket = socket;
     socket.connect();
+
+    final sim = simulator;
+    if (sim != null) {
+      // Pretend drive: move every 0.5 s, read a "GPS" fix every 2 s, sometimes late like a real phone.
+      _simTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        sim.step(0.5);
+        _simTicks++;
+        if (_simTicks % 4 != 0) return;
+        if (sim.noisy && _simRandom.nextDouble() < 0.05) return;
+        final f = sim.fix();
+        _onFix(Position(
+          latitude: f.lat,
+          longitude: f.lng,
+          timestamp: DateTime.now(),
+          accuracy: f.accuracy,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: f.heading,
+          headingAccuracy: 0,
+          speed: f.speed,
+          speedAccuracy: 0,
+        ));
+      });
+      _timer = Timer.periodic(_sendEvery, (_) => _send());
+      return;
+    }
 
     // Start with the last known position so the bus shows at once; the live GPS takes over in a few seconds.
     try {
@@ -193,6 +227,7 @@ class BusShareService {
 
   Future<void> stop() async {
     _timer?.cancel();
+    _simTimer?.cancel();
     await _gps?.cancel();
     final socket = _socket;
     if (socket != null && socket.connected) socket.emit('bus:stop', {'busId': busId, 'key': busKey});
@@ -205,6 +240,7 @@ class BusShareService {
 
   void dispose() {
     _timer?.cancel();
+    _simTimer?.cancel();
     _gps?.cancel();
     _socket?.dispose();
     _changes.close();

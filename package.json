@@ -4,10 +4,12 @@
   "description": "Live bus tracking demo: one phone acts as the bus, passengers watch it on a map with ETA.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "simulate": "node tools/simulate-bus.js"
   },
   "dependencies": {
     "express": "^4.21.2",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.4"
   }
 }
