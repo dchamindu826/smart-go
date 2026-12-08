@@ -31,8 +31,8 @@ class VehicleMarker extends StatelessWidget {
     final zoom = MapCamera.of(context).zoom;
     if (zoom < dotBelowZoom) return _dot();
 
-    // 40 px long at zoom 13.5, growing to 92 px at zoom 18.
-    final length = (40 + (zoom - dotBelowZoom) * 11.5).clamp(40.0, 92.0);
+    // 26 px long at zoom 13.5, growing to 54 px at street level (zoom 18 and closer).
+    final length = (26 + (zoom - dotBelowZoom) * 6.2).clamp(26.0, 54.0);
     final width = train ? length * 32 / 110 : length * 0.4;
     return Center(
       child: Transform.rotate(
@@ -83,17 +83,17 @@ class VehicleMarker extends StatelessWidget {
             // Head lamps.
             for (final x in [0.16, 0.84])
               Positioned(
-                left: width * x - 2,
+                left: width * x - 1.5,
                 top: 1,
-                child: _Glow(on: lightsOn, child: _lamp(const Color(0xFFFFF7D6), const Color(0xE6FFEEAA))),
+                child: _Glow(on: lightsOn, child: _lamp(const Color(0xFFFFF7D6), const Color(0xE6FFEEAA), length)),
               ),
             // Tail lights (buses and the last carriage).
             if (!train)
               for (final x in [0.16, 0.84])
                 Positioned(
-                  left: width * x - 2,
+                  left: width * x - 1.5,
                   bottom: 1,
-                  child: _Glow(on: lightsOn, child: _lamp(const Color(0xFFFF3B30), const Color(0xD9FF3B30))),
+                  child: _Glow(on: lightsOn, child: _lamp(const Color(0xFFFF3B30), const Color(0xD9FF3B30), length)),
                 ),
           ]),
         ),
@@ -101,15 +101,18 @@ class VehicleMarker extends StatelessWidget {
     );
   }
 
-  Widget _lamp(Color core, Color glow) => Container(
-        width: 4,
-        height: 4,
-        decoration: BoxDecoration(
-          color: core,
-          shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: glow, blurRadius: 6, spreadRadius: 3)],
-        ),
-      );
+  Widget _lamp(Color core, Color glow, double length) {
+    final size = length < 40 ? 3.0 : 4.0;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: core,
+        shape: BoxShape.circle,
+        boxShadow: [BoxShadow(color: glow, blurRadius: size * 1.5, spreadRadius: size * 0.6)],
+      ),
+    );
+  }
 
   Widget _dot() {
     final color = train ? Brand.purple : Brand.blue;

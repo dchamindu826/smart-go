@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -10,6 +11,7 @@ import '../config.dart';
 import '../services/buses_api.dart';
 import '../services/eta.dart';
 import '../services/live_service.dart';
+import '../services/vehicle_motion.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/vehicle_marker.dart';
@@ -22,7 +24,7 @@ class LiveScreen extends StatefulWidget {
   State<LiveScreen> createState() => LiveScreenState();
 }
 
-class LiveScreenState extends State<LiveScreen> {
+class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMixin {
   static const _colombo = LatLng(6.8721, 79.8890); // Nugegoda, until we know better
 
   LiveService? _service;
@@ -45,6 +47,14 @@ class LiveScreenState extends State<LiveScreen> {
   LatLng? _me;
   bool _centredOnce = false;
   bool _centredOnMe = false;
+
+  /// Smooth movement of the bus between GPS updates, redrawn every frame while it moves.
+  VehicleMotion _motion = VehicleMotion();
+  final _frame = ValueNotifier<int>(0);
+  late final Ticker _frames = createTicker((_) {
+    _frame.value++;
+    if (!_motion.isMoving(DateTime.now())) _frames.stop();
+  });
 
   @override
   void initState() {
@@ -83,6 +93,7 @@ class LiveScreenState extends State<LiveScreen> {
     service.watch(_busField.text);
     _service = service;
     _bus = null;
+    _motion = VehicleMotion();
     _centredOnce = false;
     _loadLiveBuses();
   }
@@ -122,6 +133,8 @@ class LiveScreenState extends State<LiveScreen> {
       _bus = pos;
       _smoothSpeed = _speed.add(pos.speed);
     });
+    _motion.add(pos.lat, pos.lng, speed: pos.speed, heading: pos.heading, accuracy: pos.accuracy);
+    if (!_frames.isActive) _frames.start();
     final point = LatLng(pos.lat, pos.lng);
     if (!_centredOnce) {
       _centredOnce = true;
@@ -139,6 +152,7 @@ class LiveScreenState extends State<LiveScreen> {
     FocusScope.of(context).unfocus();
     setState(() {
       _bus = null;
+      _motion = VehicleMotion();
       _busOffline = false;
       _centredOnce = false;
     });
@@ -147,6 +161,10 @@ class LiveScreenState extends State<LiveScreen> {
 
   @override
   void dispose() {
+    _frames
+      ..stop()
+      ..dispose();
+    _frame.dispose();
     _ticker?.cancel();
     _listTimer?.cancel();
     _posSub?.cancel();
@@ -181,14 +199,9 @@ class LiveScreenState extends State<LiveScreen> {
             ),
           ),
         ),
-      if (bus != null)
-        Marker(
-          point: LatLng(bus.lat, bus.lng),
-          width: vehicleMarkerBox,
-          height: vehicleMarkerBox,
-          child: VehicleMarker(heading: bus.heading, lightsOn: dark, label: _busField.text.trim()),
-        ),
     ];
+    final busLabel = _busField.text.trim();
+
 
     String? eta;
     String? distance;
@@ -219,6 +232,23 @@ class LiveScreenState extends State<LiveScreen> {
                 child: TileLayer(urlTemplate: AppConfig.tileUrl, userAgentPackageName: AppConfig.packageName),
               ),
               MarkerLayer(markers: markers),
+              // Only this layer redraws every frame while the bus glides.
+              if (bus != null)
+                ValueListenableBuilder<int>(
+                  valueListenable: _frame,
+                  builder: (context, _, __) {
+                    final at = _motion.at(DateTime.now());
+                    if (at == null) return const SizedBox.shrink();
+                    return MarkerLayer(markers: [
+                      Marker(
+                        point: LatLng(at.lat, at.lng),
+                        width: vehicleMarkerBox,
+                        height: vehicleMarkerBox,
+                        child: VehicleMarker(heading: at.heading, lightsOn: dark, label: busLabel),
+                      ),
+                    ]);
+                  },
+                ),
               RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
             ],
           ),

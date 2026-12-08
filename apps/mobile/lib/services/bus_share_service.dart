@@ -136,6 +136,18 @@ class BusShareService {
 
   void _onFix(Position fix) {
     final prev = _previous;
+    // Skip rough fixes (worse than 50 m, e.g. indoors) once we have a good one:
+    // they make the bus jump off the road.
+    if (prev != null && fix.accuracy > 50 && fix.accuracy > prev.accuracy * 2) return;
+    // Standing still: GPS wanders a few metres. Keep the last point so the bus does not drift.
+    if (prev != null && fix.speed >= 0 && fix.speed < 0.8) {
+      final drift = distanceMetres(prev.latitude, prev.longitude, fix.latitude, fix.longitude);
+      if (drift < math.max(10, fix.accuracy)) {
+        speedMps = 0;
+        accuracy = fix.accuracy;
+        return;
+      }
+    }
     double? speed = fix.speed >= 0 ? fix.speed : null;
     double? heading = (fix.heading >= 0 && (fix.speed) > 1) ? fix.heading : null;
     // Work out speed and heading from the previous fix when the phone does not give them.
