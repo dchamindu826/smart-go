@@ -44,6 +44,13 @@ Use the https link it prints:
 
 No phone handy? Tick **Simulate movement** on the bus page to test indoors.
 
+## Admin web (apps/admin)
+
+The admin console for depots, routes, buses, staff, the live map and passenger feedback,
+plus the REST API for the driver, conductor and passenger apps. Next.js + PostgreSQL.
+It runs next to `server.js` on port 3001, e.g. at `https://admin.your-domain.lk`.
+To put it live, follow **apps/admin/DEPLOY.md**.
+
 ## Test without travelling: a simulated bus
 
 `tools/simulate-bus.js` drives a pretend bus along real roads and sends the same updates as

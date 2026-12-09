@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f2f4f7;
+  --card: #ffffff;
+  --soft: #f1f3f6;
+  --ink: #0f172a;
+  --muted: #5b6474;
+  --line: #e4e7ec;
+  --brand: #2453e6;
+  --brand-ink: #ffffff;
+  --brand-soft: #eaf0ff;
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 4px 16px rgb(16 24 40 / 0.04);
+
+  --red-bg: #fee4e2; --red-fg: #b42318;
+  --blue-bg: #e0eaff; --blue-fg: #2343c4;
+  --cyan-bg: #cff9fe; --cyan-fg: #0e7090;
+  --violet-bg: #ece9fe; --violet-fg: #5925dc;
+  --green-bg: #dcfae6; --green-fg: #067647;
+  --amber-bg: #fef0c7; --amber-fg: #93370d;
+  --gray-bg: #eaecf0; --gray-fg: #344054;
+}
+
+.dark {
+  --bg: #090c12;
+  --card: #121722;
+  --soft: #1a2130;
+  --ink: #e8ecf3;
+  --muted: #98a2b3;
+  --line: #242c3b;
+  --brand: #5b84ff;
+  --brand-ink: #0b1020;
+  --brand-soft: #1b2645;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+
+  --red-bg: #3a1513; --red-fg: #fda29b;
+  --blue-bg: #17234d; --blue-fg: #a4bcfd;
+  --cyan-bg: #0c2b33; --cyan-fg: #67e3f9;
+  --violet-bg: #251a4f; --violet-fg: #bdb4fe;
+  --green-bg: #0d2e1d; --green-fg: #75e0a7;
+  --amber-bg: #35240a; --amber-fg: #fec84b;
+  --gray-bg: #232a38; --gray-fg: #cfd4dc;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-soft: var(--soft);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  box-shadow: var(--shadow);
+}
+
+.field {
+  height: 2.75rem;
+  width: 100%;
+  border-radius: 0.875rem;
+  border: 1px solid var(--line);
+  background: var(--card);
+  padding: 0 0.875rem;
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+.field:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 35%, transparent); border-color: var(--brand); }
+}
+
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 40%, transparent); outline-offset: 2px; }
+
+dialog::backdrop { background: rgb(9 12 18 / 0.55); backdrop-filter: blur(2px); }
+
+.tone-red { background: var(--red-bg); color: var(--red-fg); }
+.tone-blue { background: var(--blue-bg); color: var(--blue-fg); }
+.tone-cyan { background: var(--cyan-bg); color: var(--cyan-fg); }
+.tone-violet { background: var(--violet-bg); color: var(--violet-fg); }
+.tone-green { background: var(--green-bg); color: var(--green-fg); }
+.tone-amber { background: var(--amber-bg); color: var(--amber-fg); }
+.tone-gray { background: var(--gray-bg); color: var(--gray-fg); }
+
+/* Leaflet bus markers: top-down bus that turns with the road and grows with zoom */
+.bus-marker { width: 0 !important; height: 0 !important; background: none; border: 0; }
+.bus-rot {
+  position: absolute;
+  width: var(--bus-w, 14px);
+  height: calc(var(--bus-w, 14px) * 2.5);
+  left: calc(var(--bus-w, 14px) / -2);
+  top: calc(var(--bus-w, 14px) * -1.25);
+  transform-origin: 50% 50%;
+  will-change: transform;
+  transition: width 0.2s, height 0.2s, left 0.2s, top 0.2s;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.3));
+  cursor: pointer;
+}
+.bus-rot svg, .train-rot svg { display: block; width: 100%; height: 100%; }
+.train-rot {
+  position: absolute;
+  width: var(--car-w, 11px);
+  height: calc(var(--car-w, 11px) * 3.4375);
+  left: calc(var(--car-w, 11px) / -2);
+  top: calc(var(--car-w, 11px) * -1.71875);
+  transform-origin: 50% 50%;
+  will-change: transform;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.3));
+  cursor: pointer;
+}
+.leaflet-container { font-family: var(--font-sans); background: var(--soft); }
+.dark .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}

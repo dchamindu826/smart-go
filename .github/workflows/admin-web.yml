@@ -1,0 +1,35 @@
+name: Admin web · build check
+
+# Checks that the admin web (apps/admin) type-checks and builds, so a broken change
+# never reaches the server. Nothing is deployed from here.
+on:
+  push:
+    branches: [main]
+    paths: ['apps/admin/**', '.github/workflows/admin-web.yml']
+  pull_request:
+    paths: ['apps/admin/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin
+    env:
+      # Build-time placeholders only; the server has its own .env.
+      DATABASE_URL: postgres://build:build@127.0.0.1:5432/build
+      AUTH_SECRET: build-check-placeholder-secret-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/admin/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
