@@ -93,3 +93,14 @@ button:focus-visible, input:focus-visible { outline: 3px solid #93B4F5; outline-
   .eta-value { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .bus-arrow { transition: none; } }
+
+/* Other live buses on the passenger map: a dot with the bus number. */
+.other-bus { display: flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+.other-bus .dot {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #1565C0; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+}
+.other-bus .num {
+  background: #1565C0; color: #fff; font: 700 11px/1 system-ui, sans-serif;
+  padding: 3px 6px; border-radius: 8px; border: 1.5px solid #fff;
+}

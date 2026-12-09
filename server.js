@@ -13,10 +13,19 @@ const LIVE_FOR_MS = 60 * 1000; // a bus counts as live if it sent a position in 
 // Optional shared key that a phone must send to act as a bus. Leave empty for open testing.
 const BUS_KEY = (process.env.BUS_KEY || '').trim();
 
+// Optional link to the admin web (apps/admin): every bus position is also saved there, so
+// buses shared from the app show on the admin live map and their trips are kept.
+// Set both on the server, with the same LIVE_BRIDGE_KEY in apps/admin/.env.
+const ADMIN_BRIDGE_URL = (process.env.ADMIN_BRIDGE_URL || '').trim().replace(/\/+$/, '');
+const LIVE_BRIDGE_KEY = (process.env.LIVE_BRIDGE_KEY || '').trim();
+const BRIDGE_EVERY_MS = 5000; // at most one saved position per bus every 5 s
+
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json({ limit: '4kb' }));
-app.get('/health', (_req, res) => res.json({ ok: true, busKeyRequired: Boolean(BUS_KEY) }));
+app.get('/health', (_req, res) =>
+  res.json({ ok: true, busKeyRequired: Boolean(BUS_KEY), adminBridge: Boolean(ADMIN_BRIDGE_URL && LIVE_BRIDGE_KEY) })
+);
 
 // Buses that sent a position recently, newest first. Used by the app's live bus list.
 app.get('/api/buses', (_req, res) => {
@@ -43,6 +52,60 @@ function isNum(n, min, max) {
   return typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 }
 
+// ---------- Link to the admin web ----------
+const bridgeQueue = [];
+const bridgeLastSent = new Map(); // busId -> time of the last position queued
+let bridgeFailures = 0;
+
+function queueForAdmin(position) {
+  if (!ADMIN_BRIDGE_URL || !LIVE_BRIDGE_KEY) return;
+  const last = bridgeLastSent.get(position.busId) || 0;
+  if (position.ts - last < BRIDGE_EVERY_MS) return;
+  bridgeLastSent.set(position.busId, position.ts);
+  bridgeQueue.push({
+    shareId: position.busId,
+    lat: position.lat,
+    lng: position.lng,
+    speed: position.speed,
+    heading: position.heading,
+    recordedAt: new Date(position.ts).toISOString(),
+  });
+  // If the admin web is down for long, keep only the newest positions.
+  if (bridgeQueue.length > 2000) bridgeQueue.splice(0, bridgeQueue.length - 2000);
+}
+
+async function flushToAdmin() {
+  if (bridgeQueue.length === 0) return;
+  const batch = bridgeQueue.splice(0, 100);
+  try {
+    const res = await fetch(ADMIN_BRIDGE_URL + '/api/v1/bridge/positions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Bridge-Key': LIVE_BRIDGE_KEY },
+      body: JSON.stringify(batch),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 401 || res.status === 403 || res.status === 503) {
+      // Wrong key or the link is switched off on the admin side: retrying will not help.
+      if (bridgeFailures++ % 60 === 0) console.warn(`Admin link refused (HTTP ${res.status}); check LIVE_BRIDGE_KEY`);
+      return;
+    }
+    if (res.status === 400) {
+      // The admin web will never accept these (e.g. outside Sri Lanka): drop them.
+      console.warn('Admin web rejected ' + batch.length + ' positions (HTTP 400)');
+      return;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    bridgeFailures = 0;
+  } catch (e) {
+    bridgeQueue.unshift(...batch); // try again on the next round
+    if (bridgeFailures++ % 60 === 0) console.warn(`Admin web not reachable (${e.message}); will keep trying`);
+  }
+}
+if (ADMIN_BRIDGE_URL && LIVE_BRIDGE_KEY) {
+  setInterval(flushToAdmin, 3000);
+  console.log('Saving bus positions to the admin web at ' + ADMIN_BRIDGE_URL);
+}
+
 function keyMatches(msg) {
   return !BUS_KEY || (msg && msg.key === BUS_KEY);
 }
@@ -66,6 +129,7 @@ function busUpdate(msg) {
   lastPositions.set(busId, position);
   // Passengers following this bus, and passengers watching every bus on the map.
   io.to('bus:' + busId).to('all').emit('position', position);
+  queueForAdmin(position);
   return null;
 }
 

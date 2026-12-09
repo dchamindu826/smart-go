@@ -78,6 +78,33 @@ Check: `curl -I http://127.0.0.1:3001/login` should answer `200`.
 
 The login cookie is only sent over HTTPS in production, so sign-in needs step 6 done.
 
+## 7. Connect the live tracking server (app buses on the admin map)
+
+Buses shared from the Smart Go app (bus mode), `/bus.html` or the simulator go to the live
+server (`server.js`). With this link the live server also saves them here, so they show on
+the admin **Live** map and **Dashboard**, and their trips are kept.
+
+1. Make a key: `openssl rand -hex 24`
+2. Put it in `apps/admin/.env`:
+   ```
+   LIVE_BRIDGE_KEY=<the key>
+   ```
+   then `pm2 restart smart-go-admin`.
+3. Restart the live server with the same key and the admin address:
+   ```bash
+   cd /path/to/smart-go
+   BUS_KEY=<your bus key> ADMIN_BRIDGE_URL=http://127.0.0.1:3001 LIVE_BRIDGE_KEY=<the key> \
+     pm2 restart smart-go --update-env
+   ```
+4. Check `https://your-domain.lk/health` shows `"adminBridge":true`.
+
+Which bus a shared position belongs to:
+- If the id typed in the app is a bus's **registration number** (e.g. `NB-1234` or `NB1234`),
+  it goes to that bus.
+- Otherwise a bus called `APP-<id>` is made (e.g. `APP-138`) and put on route 138 if that route exists.
+
+So for real buses, type the registration number in the app's bus mode.
+
 ## Updating later
 
 ```bash

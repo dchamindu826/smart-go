@@ -320,7 +320,9 @@
     if (busMarker) { map.removeLayer(busMarker); busMarker = null; }
     if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
     firstFit = true;
-    socket.emit('watch', busId);
+    removeOther(busId);
+    // Show the bus that was tracked until now as a dot again on its next update.
+    socket.emit('watch:all');
     render();
   }
 
@@ -342,8 +344,49 @@
 
   map.on('click', (e) => setMe(e.latlng));
 
-  socket.on('position', onPosition);
-  socket.on('connect', () => socket.emit('watch', busId));
+  // Every other live bus, as a small dot with its number. Tap one to track it.
+  const others = new Map(); // busId -> { marker, ts }
+  function otherIcon(id) {
+    const safe = String(id).replace(/[^A-Za-z0-9_-]/g, '');
+    return L.divIcon({
+      className: 'other-bus',
+      iconSize: null,
+      iconAnchor: [9, 9],
+      html: '<span class="dot"></span><span class="num">' + safe + '</span>',
+    });
+  }
+  function onAnyPosition(pos) {
+    if (!pos || typeof pos.busId !== 'string') return;
+    if (pos.busId === busId) {
+      removeOther(pos.busId);
+      onPosition(pos);
+      return;
+    }
+    const entry = others.get(pos.busId);
+    if (entry) {
+      entry.marker.setLatLng([pos.lat, pos.lng]);
+      entry.ts = Date.now();
+    } else {
+      const marker = L.marker([pos.lat, pos.lng], { icon: otherIcon(pos.busId), keyboard: true, title: 'Bus ' + pos.busId })
+        .addTo(map)
+        .on('click', () => { el('watchId').value = pos.busId; watch(pos.busId); });
+      others.set(pos.busId, { marker, ts: Date.now() });
+    }
+  }
+  function removeOther(id) {
+    const entry = others.get(id);
+    if (entry) { map.removeLayer(entry.marker); others.delete(id); }
+  }
+  // Buses that stopped sharing, or went quiet for a minute, leave the map.
+  socket.on('bus:offline', (msg) => removeOther(msg && msg.busId));
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, entry] of others) if (now - entry.ts > 60000) removeOther(id);
+  }, 10000);
+
+  socket.on('position', onAnyPosition);
+  // 'watch:all' sends every live bus; the one being tracked is picked out in onAnyPosition.
+  socket.on('connect', () => socket.emit('watch:all'));
   setInterval(render, 1000);
   render();
 }
