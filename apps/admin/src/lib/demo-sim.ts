@@ -102,7 +102,7 @@ export const DEMO_RAIL: DemoRailLine[] = [
       { name: 'Wellawatte', lat: 6.8747, lng: 79.8572 },
       { name: 'Dehiwala', lat: 6.8513, lng: 79.8619 },
       { name: 'Mount Lavinia', lat: 6.8382, lng: 79.8636 },
-      { name: 'Ratmalana', lat: 6.8180, lng: 79.8710 },
+      { name: 'Ratmalana', lat: 6.8176, lng: 79.8660 },
       { name: 'Moratuwa', lat: 6.7745, lng: 79.8820 },
     ],
     trains: [{ name: 'Coast Line Express' }, { name: 'Coast Line Local' }],

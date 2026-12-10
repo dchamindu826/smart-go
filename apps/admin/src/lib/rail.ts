@@ -104,7 +104,7 @@ function nearest(graph: Graph, p: LatLng) {
   let best = '';
   let bestD = Infinity;
   for (const [k, q] of graph.nodes) {
-    const d = Math.abs(q.lat - p.lat) + Math.abs(q.lng - p.lng);
+    const d = distance(q, p);
     if (d < bestD) { bestD = d; best = k; }
   }
   return best;
@@ -166,7 +166,7 @@ export function railLine(graph: Graph | null, stations: LatLng[]): Line | null {
     const a = nearest(graph, stations[i - 1]);
     const b = nearest(graph, stations[i]);
     // A station far from any track means the track there was not downloaded.
-    if (distance(graph.nodes.get(a)!, stations[i - 1]) > 400 || distance(graph.nodes.get(b)!, stations[i]) > 400) return null;
+    if (distance(graph.nodes.get(a)!, stations[i - 1]) > 1500 || distance(graph.nodes.get(b)!, stations[i]) > 1500) return null;
     const path = shortestPath(graph, a, b);
     if (!path || path.length < 2) return null;
     for (const k of pts.length ? path.slice(1) : path) pts.push(graph.nodes.get(k)!);
