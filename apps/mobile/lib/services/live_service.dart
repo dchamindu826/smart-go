@@ -14,7 +14,22 @@ class BusPosition {
     this.heading,
     this.accuracy,
     required this.ts,
+    this.train = false,
+    this.label,
+    this.demo = false,
   });
+
+  /// A train rather than a bus.
+  final bool train;
+
+  /// Short name to show (route number for buses, line name for trains); null means [busId].
+  final String? label;
+
+  /// From the admin web's demo simulation, not a real vehicle.
+  final bool demo;
+
+  /// What to call this vehicle on screen.
+  String get name => label ?? busId;
 
   final String busId;
   final double lat;
@@ -43,6 +58,9 @@ class BusPosition {
       speed: _num(data['speed']),
       heading: _num(data['heading']),
       accuracy: _num(data['accuracy']),
+      train: data['kind'] == 'train',
+      label: data['label'] is String && (data['label'] as String).isNotEmpty ? data['label'] as String : null,
+      demo: data['demo'] == true,
       ts: ts == null ? DateTime.now() : DateTime.fromMillisecondsSinceEpoch(ts.toInt()),
     );
   }

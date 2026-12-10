@@ -54,6 +54,9 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
 
   /// Every live bus, each gliding smoothly between its GPS updates.
   final _fleet = <String, VehicleMotion>{};
+
+  /// Latest report of every vehicle on the map (bus or train, its label).
+  final _info = <String, BusPosition>{};
   final _frame = ValueNotifier<int>(0);
   late final Ticker _frames = createTicker((_) {
     _frame.value++;
@@ -123,6 +126,7 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
       _fleet.removeWhere((id, _) => !live.contains(id) && id != _selected);
       // Buses the socket has not sent yet (or an older server without 'watch:all') still show.
       for (final b in list) {
+        _info[b.busId] = b;
         if (!_fleet.containsKey(b.busId)) {
           _fleet[b.busId] = VehicleMotion()..add(b.lat, b.lng, speed: b.speed, heading: b.heading, accuracy: b.accuracy);
         }
@@ -154,6 +158,7 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
   void _onPosition(BusPosition pos) {
     if (!mounted) return;
     final isNew = !_fleet.containsKey(pos.busId);
+    _info[pos.busId] = pos;
     (_fleet[pos.busId] ??= VehicleMotion())
         .add(pos.lat, pos.lng, speed: pos.speed, heading: pos.heading, accuracy: pos.accuracy);
     if (!_frames.isActive) _frames.start();
@@ -303,7 +308,8 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                             child: VehicleMarker(
                               heading: at.heading,
                               lightsOn: dark,
-                              label: id,
+                              train: _info[id]?.train ?? false,
+                              label: _info[id]?.name ?? id,
                               selected: id == _selected,
                             ),
                           ),
@@ -380,10 +386,14 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
-                          avatar: const Icon(Icons.directions_bus_rounded, size: 18, color: Colors.white),
-                          label: Text(b.busId,
+                          avatar: Icon(b.train ? Icons.train_rounded : Icons.directions_bus_rounded,
+                              size: 18, color: Colors.white),
+                          // Several demo buses share a route number, so show their own id too.
+                          label: Text(b.label == null ? b.busId : '${b.label} · ${b.busId}',
                               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-                          backgroundColor: b.busId == _selected ? Brand.navy : Brand.blue,
+                          backgroundColor: b.busId == _selected
+                              ? Brand.navy
+                              : (b.train ? Brand.purple : Brand.blue),
                           side: BorderSide.none,
                           shape: const StadiumBorder(),
                           onPressed: () => follow(b.busId),
@@ -452,7 +462,9 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                     ])
                   : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                       Row(children: [
-                        RouteBadge(_selected ?? ''),
+                        (_info[_selected]?.train ?? false)
+                            ? const RouteBadge('', train: true)
+                            : RouteBadge(_info[_selected]?.name ?? _selected ?? ''),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

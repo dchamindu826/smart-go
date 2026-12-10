@@ -13,124 +13,128 @@ class MotionPoint {
   final double? heading;
 }
 
-/// Makes a vehicle glide on the map instead of jumping every time a GPS update arrives.
+class _Sample {
+  _Sample(this.t, this.lat, this.lng, this.heading, this.speed);
+
+  final DateTime t;
+  final double lat;
+  final double lng;
+  final double? heading;
+  final double speed;
+}
+
+/// Makes a vehicle move on the map at an even pace, the way navigation apps do.
 ///
-/// - Each update starts a glide from where the vehicle is drawn now to the new point,
-///   taking about as long as the gap between updates, so it never stops between them.
-/// - If the next update is late, the vehicle keeps going along its heading at its speed
-///   for a short while, then waits.
+/// GPS updates arrive every couple of seconds, not always on time. Instead of gliding to each
+/// new point as it arrives (which looks like "go, stop, go, stop"), the vehicle is drawn a
+/// short moment in the past ([delay]) and moved steadily along the points already received.
+/// There is then always a next point to move towards, so it never pauses between updates.
+///
+/// - If updates stop, it keeps going along its heading at its speed for [coast], then waits.
 /// - While stopped, small GPS wobbles inside the accuracy circle are ignored.
-/// - The heading turns smoothly, the short way round, and only changes while moving.
+/// - Sideways jumps (lane to lane) are damped; jumps along the road are kept.
+/// - A jump faster than any bus or train is treated as a fresh start: no slide across the map.
 class VehicleMotion {
-  /// How far past the last update the vehicle keeps moving on its own.
+  /// How far behind the newest update the vehicle is drawn. A little more than the 2 s
+  /// between updates, so the next point is nearly always already there.
+  static const delay = Duration(milliseconds: 2600);
+
+  /// How long the vehicle keeps moving on its own when updates stop.
   static const coast = Duration(milliseconds: 2500);
 
   /// Share of a sideways jump taken per update (the rest is treated as GPS error).
   static const sideways = 0.3;
 
-  double? _fromLat, _fromLng, _toLat, _toLng;
-  double? _fromHeading, _toHeading;
-  DateTime? _start;
-  Duration _glide = const Duration(seconds: 2);
-  DateTime? _lastUpdate;
-  double _speed = 0;
+  final _samples = <_Sample>[];
 
-  bool get hasPosition => _toLat != null;
+  bool get hasPosition => _samples.isNotEmpty;
 
   /// Adds a GPS update. [speed] is in m/s, [heading] in degrees, [accuracy] in metres.
   void add(double lat, double lng, {double? speed, double? heading, double? accuracy, DateTime? now}) {
-
     final t = now ?? DateTime.now();
-    final current = at(t);
-    final moving = (speed ?? 0) >= 1.0;
+    final v = speed ?? 0;
+    final moving = v >= 1.0;
+    final last = _samples.isEmpty ? null : _samples.last;
 
-    if (current != null && !moving) {
-      // Stopped: ignore wobble inside the accuracy circle (at least 12 m).
-      final wobble = distanceMetres(current.lat, current.lng, lat, lng);
-      if (wobble <= math.max(12, accuracy ?? 12)) {
-        _freezeAt(current, t);
-        _speed = 0;
-        _lastUpdate = t;
-        return;
-      }
-    }
-
-    final gap = _lastUpdate == null ? const Duration(seconds: 2) : t.difference(_lastUpdate!);
-    _lastUpdate = t;
-    _speed = speed ?? 0;
-
-    if (current == null) {
-      _fromLat = _toLat = lat;
-      _fromLng = _toLng = lng;
-      _fromHeading = _toHeading = heading;
-      _start = t;
+    if (last == null) {
+      _samples.add(_Sample(t, lat, lng, heading, v));
       return;
     }
+    if (!t.isAfter(last.t)) return; // out of order or repeated
 
-    // A jump faster than any bus or train (over 60 m/s) is a GPS glitch or a fresh start: no glide.
-    final jump = distanceMetres(current.lat, current.lng, lat, lng);
-    final secs = math.max(gap.inMilliseconds / 1000, 0.5);
+    final jump = distanceMetres(last.lat, last.lng, lat, lng);
+    final secs = math.max(t.difference(last.t).inMilliseconds / 1000, 0.5);
     if (jump / secs > 60) {
-      _fromLat = _toLat = lat;
-      _fromLng = _toLng = lng;
-      _fromHeading = _toHeading = heading ?? current.heading;
-      _start = t;
+      // GPS glitch or a fresh start far away: show it there at once.
+      _samples
+        ..clear()
+        ..add(_Sample(t, lat, lng, heading ?? last.heading, v));
       return;
     }
 
-    // Sideways GPS error makes a bus slide from lane to lane. Along the direction of travel
-    // the new point is taken as it is; sideways, only part of the change is taken each time,
-    // so the bus holds a steady line. Real turns still follow, because the heading turns too.
-    final h = moving ? (heading ?? current.heading) : null;
-    if (h != null && _toLat != null) {
+    if (!moving && jump <= math.max(12, accuracy ?? 12)) {
+      // Stopped: keep the vehicle where it is.
+      _samples.add(_Sample(t, last.lat, last.lng, last.heading, 0));
+      _trim(t);
+      return;
+    }
+
+    final h = moving ? (heading ?? _bearing(last.lat, last.lng, lat, lng) ?? last.heading) : last.heading;
+    if (h != null && moving) {
       final rad = h * math.pi / 180;
-      final cosLat = math.cos(_toLat! * math.pi / 180);
-      final dn = (lat - _toLat!) * 111320;
-      final de = (lng - _toLng!) * 111320 * cosLat;
+      final cosLat = math.cos(last.lat * math.pi / 180);
+      final dn = (lat - last.lat) * 111320;
+      final de = (lng - last.lng) * 111320 * cosLat;
       final along = dn * math.cos(rad) + de * math.sin(rad);
       final side = -dn * math.sin(rad) + de * math.cos(rad);
       final keptSide = side * sideways;
       final fn = along * math.cos(rad) - keptSide * math.sin(rad);
       final fe = along * math.sin(rad) + keptSide * math.cos(rad);
-      lat = _toLat! + fn / 111320;
-      lng = _toLng! + fe / (111320 * cosLat);
+      lat = last.lat + fn / 111320;
+      lng = last.lng + fe / (111320 * cosLat);
     }
-
-    _fromLat = current.lat;
-    _fromLng = current.lng;
-    _toLat = lat;
-    _toLng = lng;
-    _fromHeading = current.heading;
-    _toHeading = moving ? (heading ?? _bearing(current.lat, current.lng, lat, lng, current.heading)) : current.heading;
-    _start = t;
-    _glide = Duration(milliseconds: gap.inMilliseconds.clamp(800, 3500));
+    _samples.add(_Sample(t, lat, lng, h, v));
+    _trim(t);
   }
 
-  void _freezeAt(MotionPoint p, DateTime t) {
-    _fromLat = _toLat = p.lat;
-    _fromLng = _toLng = p.lng;
-    _fromHeading = _toHeading = p.heading;
-    _start = t;
+  void _trim(DateTime now) {
+    // Keep the last 30 s: far more than is ever played back, and a short list.
+    final keepFrom = now.subtract(const Duration(seconds: 30));
+    while (_samples.length > 2 && _samples[1].t.isBefore(keepFrom)) {
+      _samples.removeAt(0);
+    }
   }
 
   /// Where to draw the vehicle at [now]; null before the first update.
   MotionPoint? at(DateTime now) {
-    final start = _start;
-    if (start == null || _toLat == null) return null;
-    final elapsed = now.difference(start).inMilliseconds;
-    final total = math.max(_glide.inMilliseconds, 1);
-    final f = (elapsed / total).clamp(0.0, 1.0);
-    // Ease out a little at the start of each glide so direction changes do not look sharp.
-    final e = f < 1 ? 1 - math.pow(1 - f, 1.6).toDouble() : 1.0;
+    if (_samples.isEmpty) return null;
+    final play = now.subtract(delay);
+    final first = _samples.first;
+    if (_samples.length == 1 || !play.isAfter(first.t)) {
+      return MotionPoint(first.lat, first.lng, first.heading);
+    }
+    final last = _samples.last;
+    if (play.isBefore(last.t)) {
+      var i = 0;
+      while (i < _samples.length - 2 && !play.isBefore(_samples[i + 1].t)) {
+        i++;
+      }
+      final a = _samples[i];
+      final b = _samples[i + 1];
+      final span = b.t.difference(a.t).inMicroseconds;
+      final f = span <= 0 ? 1.0 : (play.difference(a.t).inMicroseconds / span).clamp(0.0, 1.0);
+      final lat = a.lat + (b.lat - a.lat) * f;
+      final lng = a.lng + (b.lng - a.lng) * f;
+      return MotionPoint(lat, lng, _turn(a.heading, b.heading, f));
+    }
 
-    var lat = _fromLat! + (_toLat! - _fromLat!) * e;
-    var lng = _fromLng! + (_toLng! - _fromLng!) * e;
-    final heading = _turn(_fromHeading, _toHeading, math.min(1, f * 1.5));
-
-    // Late update: keep moving along the heading for a short while.
-    if (elapsed > total && _speed >= 1.0 && heading != null) {
-      final extra = math.min(elapsed - total, coast.inMilliseconds) / 1000;
-      final metres = _speed * extra;
+    // Past the newest update: keep going for a short while, then wait.
+    var lat = last.lat;
+    var lng = last.lng;
+    final heading = last.heading;
+    if (last.speed >= 1.0 && heading != null) {
+      final extra = math.min(play.difference(last.t).inMilliseconds, coast.inMilliseconds) / 1000;
+      final metres = last.speed * extra;
       final rad = heading * math.pi / 180;
       lat += metres * math.cos(rad) / 111320;
       lng += metres * math.sin(rad) / (111320 * math.cos(lat * math.pi / 180));
@@ -138,24 +142,24 @@ class VehicleMotion {
     return MotionPoint(lat, lng, heading);
   }
 
-  /// True while the vehicle is gliding or coasting, so the map needs redrawing.
+  /// True while the vehicle is moving on screen, so the map needs redrawing.
   bool isMoving(DateTime now) {
-    final start = _start;
-    if (start == null) return false;
-    final elapsed = now.difference(start);
-    if (elapsed < _glide) return true;
-    return _speed >= 1.0 && elapsed < _glide + coast;
+    if (_samples.isEmpty) return false;
+    final play = now.subtract(delay);
+    final last = _samples.last;
+    if (_samples.length > 1 && play.isBefore(last.t)) return true;
+    return last.speed >= 1.0 && play.isBefore(last.t.add(coast));
   }
 
-  static double? _turn(double? from, double? to, num f) {
+  static double? _turn(double? from, double? to, double f) {
     if (to == null) return from;
     if (from == null) return to;
     final diff = ((to - from + 540) % 360) - 180;
     return (from + diff * f + 360) % 360;
   }
 
-  static double? _bearing(double lat1, double lng1, double lat2, double lng2, double? fallback) {
-    if (distanceMetres(lat1, lng1, lat2, lng2) < 3) return fallback;
+  static double? _bearing(double lat1, double lng1, double lat2, double lng2) {
+    if (distanceMetres(lat1, lng1, lat2, lng2) < 3) return null;
     double rad(double d) => d * math.pi / 180;
     final y = math.sin(rad(lng2 - lng1)) * math.cos(rad(lat2));
     final x = math.cos(rad(lat1)) * math.sin(rad(lat2)) - math.sin(rad(lat1)) * math.cos(rad(lat2)) * math.cos(rad(lng2 - lng1));

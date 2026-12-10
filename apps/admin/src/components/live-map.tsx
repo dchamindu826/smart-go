@@ -6,7 +6,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { LivePosition } from '@/lib/queries';
 import { bearing, distance, headingAt, lerp, lerpAngle, pointAt, type LatLng } from '@/lib/geo';
-import { AREAS, DEMO_RAIL, DEMO_ROUTES, loadRails, loadRoad, Simulation, TRAIN_CARS, type Area } from '@/lib/demo-sim';
+import { AREAS, type Area } from '@/lib/demo-sim';
+import type { DemoScene, DemoState } from '@/lib/demo-runner';
 import { busTopSvg, trainCoachTopSvg, trainEngineTopSvg, variantOf, type BusVariant } from './bus-art';
 
 // ---------- Bus sprite (one Leaflet marker that can turn) ----------
@@ -144,125 +145,117 @@ function LiveLayer({ initial, refreshMs, route }: { initial: LivePosition[]; ref
   return null;
 }
 
-// ---------- Demo mode: simulated buses on real roads and trains on real rails ----------
+// ---------- Demo mode: the server's simulated buses and trains ----------
+// The simulation runs on the server (lib/demo-runner.ts), so the Smart Go app and the
+// passenger web show exactly these vehicles too. This layer draws what the server reports
+// and glides each vehicle between reports.
 
-function DemoLayer({ speed, area, onStatus }: { speed: number; area: Area; onStatus: (s: string) => void }) {
+type DemoPoll = DemoState & { at: number };
+
+function DemoLayer({ poll, area }: { poll: DemoPoll | null; area: Area }) {
   const map = useMap();
-  const speedRef = useRef(speed);
-  speedRef.current = speed;
+  const scene = poll?.scene ?? null;
   const boundsRef = useRef(new Map<Area, L.LatLngBounds>());
+  const sprites = useRef(new Map<string, { cars: Sprite[]; from: [number, number, number][]; to: [number, number, number][]; t0: number }>());
+  const lastScene = useRef<DemoScene | null>(null);
 
+  // Route and rail lines, drawn when a scene arrives.
   useEffect(() => {
-    let cancelled = false;
-    let frame = 0;
+    if (!scene) return;
+    lastScene.current = scene;
     const layers: L.Layer[] = [];
-    const sprites = new Map<string, Sprite[]>(); // bus: 1 sprite; train: engine + coaches
-    const sim = new Simulation();
-
-    onStatus('Loading roads and rails…');
-    Promise.all([
-      Promise.all(DEMO_ROUTES.map(async (r) => ({ r, ...(await loadRoad(r)) }))),
-      loadRails(DEMO_RAIL),
-    ]).then(([roads, rails]) => {
-      if (cancelled) return;
-      const extend = (a: Area, b: L.LatLngBounds) => {
-        const cur = boundsRef.current.get(a);
-        boundsRef.current.set(a, cur ? cur.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast()));
-      };
-
-      for (const { rail, line } of rails) {
-        const latlngs = line.pts.map((p) => [p.lat, p.lng] as [number, number]);
-        const bed = L.polyline(latlngs, { color: '#57534e', weight: 7, opacity: 0.55 }).addTo(map);
-        const ties = L.polyline(latlngs, { color: '#f5f5f4', weight: 3, opacity: 0.9, dashArray: '2 6' }).addTo(map);
-        bed.bindTooltip(esc(rail.name), { sticky: true });
-        layers.push(bed, ties);
-        for (const st of rail.stations) {
-          const dot = L.circleMarker([st.lat, st.lng], { radius: 5, color: '#fff', weight: 2, fillColor: rail.color, fillOpacity: 1 })
-            .bindTooltip(esc(st.name) + ' station').addTo(map);
-          layers.push(dot);
-        }
-        extend(rail.area, bed.getBounds());
-        sim.addRail(rail, line);
+    const bounds = new Map<Area, L.LatLngBounds>();
+    const extend = (a: Area, b: L.LatLngBounds) => {
+      const cur = bounds.get(a);
+      bounds.set(a, cur ? cur.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast()));
+    };
+    for (const rail of scene.rails) {
+      const bed = L.polyline(rail.line, { color: '#57534e', weight: 7, opacity: 0.55 }).addTo(map);
+      const ties = L.polyline(rail.line, { color: '#f5f5f4', weight: 3, opacity: 0.9, dashArray: '2 6' }).addTo(map);
+      bed.bindTooltip(esc(rail.name), { sticky: true });
+      layers.push(bed, ties);
+      for (const st of rail.stations) {
+        layers.push(L.circleMarker([st.lat, st.lng], { radius: 5, color: '#fff', weight: 2, fillColor: rail.color, fillOpacity: 1 })
+          .bindTooltip(esc(st.name) + ' station').addTo(map));
       }
-      for (const { r, line } of roads) {
-        const pl = L.polyline(line.pts.map((p) => [p.lat, p.lng] as [number, number]), {
-          color: r.color, weight: 6, opacity: 0.35, lineCap: 'round',
-        }).addTo(map);
-        pl.bindTooltip(`Route ${esc(r.number)} · ${esc(r.name)}`, { sticky: true });
-        layers.push(pl);
-        extend(r.area, pl.getBounds());
-        sim.addRoute(r, line);
-      }
+      extend(rail.area, bed.getBounds());
+    }
+    for (const r of scene.routes) {
+      const pl = L.polyline(r.line, { color: r.color, weight: 6, opacity: 0.35, lineCap: 'round' }).addTo(map);
+      pl.bindTooltip(`Route ${esc(r.number)} · ${esc(r.name)}`, { sticky: true });
+      layers.push(pl);
+      extend(r.area, pl.getBounds());
+    }
+    boundsRef.current = bounds;
+    const b = bounds.get(area);
+    if (b) map.fitBounds(b, { padding: [30, 30] });
+    return () => layers.forEach((l) => l.remove());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene, map]);
 
-      for (const v of sim.vehicles) {
+  // Vehicles: start a 1 s glide to every new report.
+  useEffect(() => {
+    const store = sprites.current;
+    const vehicles = poll?.running ? poll.vehicles : [];
+    const now = performance.now();
+    const seen = new Set<string>();
+    for (const v of vehicles) {
+      seen.add(v.id);
+      const target: [number, number, number][] = v.kind === 'train' && v.cars ? v.cars : [[v.lat, v.lng, v.heading]];
+      let s = store.get(v.id);
+      if (!s) {
+        const cars: Sprite[] = [];
         if (v.kind === 'bus') {
-          sprites.set(v.id, [createSprite(map, v.pos, busTopSvg(v.variant!), v.heading)]);
+          cars.push(createSprite(map, { lat: v.lat, lng: v.lng }, busTopSvg((v.variant ?? 'ctb') as BusVariant), v.heading));
         } else {
           // Last coach first so the engine draws on top.
-          const cars: Sprite[] = [];
-          for (let i = TRAIN_CARS - 1; i >= 0; i--) {
-            cars[i] = createSprite(map, v.pos, i === 0 ? trainEngineTopSvg() : trainCoachTopSvg(), v.heading, 'train-rot', i === 0);
+          for (let i = target.length - 1; i >= 0; i--) {
+            cars[i] = createSprite(map, { lat: target[i][0], lng: target[i][1] }, i === 0 ? trainEngineTopSvg() : trainCoachTopSvg(), target[i][2], 'train-rot', i === 0);
           }
-          sprites.set(v.id, cars);
         }
+        s = { cars, from: target, to: target, t0: now };
+        store.set(v.id, s);
+      } else {
+        s.from = s.cars.map((c) => {
+          const ll = c.marker.getLatLng();
+          return [ll.lat, ll.lng, c.shownHeading] as [number, number, number];
+        });
+        s.to = target;
+        s.t0 = now;
       }
+      const status = v.state === 'at_stop' ? `Stopped at ${esc(v.nextStop)}` : `${Math.round(v.speed * 3.6)} km/h · next ${esc(v.nextStop)}`;
+      const title = v.kind === 'bus' ? `${esc(v.label)} · ${esc(v.id)}` : `${esc(v.id)} · ${esc(v.label)}`;
+      s.cars[0].marker.setTooltipContent(`<strong>${title}</strong><br>${status}`);
+    }
+    for (const [id, s] of store) {
+      if (!seen.has(id)) { s.cars.forEach((c) => c.marker.remove()); store.delete(id); }
+    }
+  }, [poll, map]);
 
-      const b = boundsRef.current.get(area);
-      if (b) map.fitBounds(b, { padding: [30, 30] });
-      const roadOk = roads.every((x) => x.onRoad);
-      const railOk = rails.every((x) => x.onRails);
-      onStatus(roadOk && railOk
-        ? `${sim.vehicles.filter((v) => v.kind === 'bus').length} buses · ${sim.vehicles.filter((v) => v.kind === 'train').length} trains`
-        : `${roadOk ? '' : 'Road router unreachable. '}${railOk ? '' : 'Rail data unreachable – straight lines between stations.'}`.trim());
-
-      let last = performance.now();
-      let tooltipAt = 0;
-      const loop = (now: number) => {
-        const dt = Math.min(0.1, (now - last) / 1000) * speedRef.current;
-        last = now;
-
-        // Space train cars so they touch on screen at the current zoom.
-        const zoom = map.getZoom();
-        const mpp = (156543.03392 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** zoom;
-        const spacing = carWidth(zoom) * CAR_RATIO * mpp * 1.0;
-        sim.carSpacingM = spacing;
-        sim.step(dt);
-
-        const refreshTips = now - tooltipAt > 500;
-        if (refreshTips) tooltipAt = now;
-        for (const v of sim.vehicles) {
-          const cars = sprites.get(v.id)!;
-          if (v.kind === 'bus') {
-            cars[0].marker.setLatLng([v.pos.lat, v.pos.lng]);
-            turn(cars[0], v.heading, 0.25);
-          } else {
-            cars.forEach((car, i) => {
-              const d = v.d - i * spacing;
-              const p = pointAt(v.line, d);
-              car.marker.setLatLng([p.lat, p.lng]);
-              turn(car, headingAt(v.line, d, Math.max(4, spacing * 0.4)), 0.35);
-            });
-          }
-          if (refreshTips) {
-            const status = v.state === 'at_stop' ? `Stopped at ${esc(v.nextStop)}` : `${Math.round(v.speed * 3.6)} km/h · next ${esc(v.nextStop)}`;
-            const title = v.kind === 'bus' ? `${esc(v.label)} · ${esc(v.id)}` : `${esc(v.id)} · ${esc(v.label)}`;
-            cars[0].marker.setTooltipContent(`<strong>${title}</strong><br>${status}`);
-          }
-        }
-        frame = requestAnimationFrame(loop);
-      };
+  useEffect(() => {
+    let frame = 0;
+    const loop = (now: number) => {
+      for (const s of sprites.current.values()) {
+        const k = Math.min(1, (now - s.t0) / 1000);
+        s.cars.forEach((car, i) => {
+          const a = s.from[i] ?? s.to[i];
+          const b = s.to[i];
+          if (!b) return;
+          const p = lerp({ lat: a[0], lng: a[1] }, { lat: b[0], lng: b[1] }, k);
+          car.marker.setLatLng([p.lat, p.lng]);
+          turn(car, b[2], 0.25);
+        });
+      }
       frame = requestAnimationFrame(loop);
-    });
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(frame);
-      layers.forEach((l) => l.remove());
-      sprites.forEach((list) => list.forEach((s) => s.marker.remove()));
     };
-    // The scene loads once; area changes only move the camera (below).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [map, onStatus]);
+    frame = requestAnimationFrame(loop);
+    const store = sprites.current;
+    return () => {
+      cancelAnimationFrame(frame);
+      store.forEach((s) => s.cars.forEach((c) => c.marker.remove()));
+      store.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const b = boundsRef.current.get(area);
@@ -270,6 +263,56 @@ function DemoLayer({ speed, area, onStatus }: { speed: number; area: Area; onSta
   }, [area, map]);
 
   return null;
+}
+
+/** Polls the server's demo once a second; the first poll also brings the route lines. */
+function useDemo(enabled: boolean) {
+  const [poll, setPoll] = useState<DemoPoll | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const needScene = useRef(true);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await fetch('/api/admin/demo' + (needScene.current ? '?scene=1' : ''), { cache: 'no-store' });
+        if (!res.ok) return;
+        const state = (await res.json()) as DemoState;
+        if (stop) return;
+        if (state.scene) needScene.current = false;
+        if (!state.running) needScene.current = true;
+        setPoll({ ...state, at: Date.now() });
+      } catch { /* keep the last state on a network error */ }
+    };
+    void tick();
+    const timer = setInterval(tick, 1000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [enabled]);
+
+  async function send(action: 'start' | 'stop' | 'speed', speed?: number) {
+    setBusy(true);
+    setMessage(action === 'start' ? 'Loading roads and rails…' : '');
+    try {
+      const res = await fetch('/api/admin/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, speed }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setMessage(data.error ?? 'Something went wrong.'); return; }
+      if (data.scene) needScene.current = false;
+      setPoll({ ...(data as DemoState), at: Date.now() });
+      setMessage('');
+    } catch {
+      setMessage('No connection to the admin server.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { poll, busy, message, send };
 }
 
 // ---------- Map ----------
@@ -281,9 +324,11 @@ export default function LiveMap({ initial, refreshMs, route, height = '100%', de
   height?: string;
   demo?: boolean;
 }) {
-  const [speed, setSpeed] = useState(1);
   const [area, setArea] = useState<Area>('colombo');
-  const [status, setStatus] = useState('');
+  const { poll, busy, message, send } = useDemo(demo);
+  const running = Boolean(poll?.running);
+  const buses = poll?.vehicles.filter((v) => v.kind === 'bus').length ?? 0;
+  const trains = poll?.vehicles.filter((v) => v.kind === 'train').length ?? 0;
 
   return (
     <div className="relative h-full" style={{ height }}>
@@ -291,12 +336,17 @@ export default function LiveMap({ initial, refreshMs, route, height = '100%', de
         <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19} />
         <BusScale />
         {demo
-          ? <DemoLayer speed={speed} area={area} onStatus={setStatus} />
+          ? <DemoLayer poll={poll} area={area} />
           : <LiveLayer initial={initial} refreshMs={refreshMs} route={route} />}
       </MapContainer>
 
       {demo && (
         <div className="absolute bottom-8 left-3 right-3 z-[1000] flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-card/95 p-2 text-sm shadow-lg sm:right-auto">
+          <button type="button" disabled={busy || poll?.starting}
+            onClick={() => send(running ? 'stop' : 'start', poll?.speed ?? 1)}
+            className={`h-9 rounded-xl px-4 font-bold disabled:opacity-60 ${running ? 'bg-[var(--red-bg,#fee4e2)] text-[var(--red-fg,#b42318)]' : 'bg-brand text-brand-ink'}`}>
+            {busy || poll?.starting ? 'Please wait…' : running ? 'Stop simulation' : 'Start simulation'}
+          </button>
           <div className="flex gap-1" role="group" aria-label="Area">
             {AREAS.map((a) => (
               <button key={a.id} type="button" onClick={() => setArea(a.id)} aria-pressed={area === a.id}
@@ -305,15 +355,22 @@ export default function LiveMap({ initial, refreshMs, route, height = '100%', de
               </button>
             ))}
           </div>
-          <div className="flex gap-1" role="group" aria-label="Simulation speed">
-            {[1, 5, 20].map((s) => (
-              <button key={s} type="button" onClick={() => setSpeed(s)} aria-pressed={speed === s}
-                className={`h-9 rounded-xl px-3 font-bold ${speed === s ? 'bg-brand text-brand-ink' : 'bg-soft text-ink'}`}>
-                {s}×
-              </button>
-            ))}
-          </div>
-          <span className="px-2 font-semibold">{status}</span>
+          {running && (
+            <div className="flex gap-1" role="group" aria-label="Simulation speed">
+              {[1, 5, 20].map((s) => (
+                <button key={s} type="button" disabled={busy} onClick={() => send('speed', s)} aria-pressed={poll?.speed === s}
+                  className={`h-9 rounded-xl px-3 font-bold ${poll?.speed === s ? 'bg-brand text-brand-ink' : 'bg-soft text-ink'}`}>
+                  {s}×
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="px-2 font-semibold">
+            {message || (running
+              ? `${buses} buses · ${trains} trains · ${poll?.sharedWithApp ? 'also in the app ✓' : (poll?.shareError ?? 'connecting to the app…')}`
+              : 'Not running. Start it to show these buses and trains here, in the app and on the passenger web.')}
+            {poll?.scene?.note ? ' ' + poll.scene.note : ''}
+          </span>
         </div>
       )}
     </div>

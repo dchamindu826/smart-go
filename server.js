@@ -22,7 +22,9 @@ const BRIDGE_EVERY_MS = 5000; // at most one saved position per bus every 5 s
 
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.json({ limit: '4kb' }));
+const smallJson = express.json({ limit: '4kb' });
+// The demo fleet sends many vehicles at once and has its own, larger limit below.
+app.use((req, res, next) => (req.path === '/api/bridge/demo' ? next() : smallJson(req, res, next)));
 app.get('/health', (_req, res) =>
   res.json({ ok: true, busKeyRequired: Boolean(BUS_KEY), adminBridge: Boolean(ADMIN_BRIDGE_URL && LIVE_BRIDGE_KEY) })
 );
@@ -150,6 +152,56 @@ app.post('/api/bus/update', (req, res) => {
   const error = busUpdate(req.body);
   if (!error) return res.json({ ok: true });
   res.status(error === 'wrong-key' ? 403 : 400).json({ ok: false, error });
+});
+
+// ---------- Demo fleet from the admin web ----------
+// The admin web's "Demo simulation" runs on its server and sends its buses and trains here,
+// so the app and the passenger web show the same simulation. They are never saved anywhere.
+const demoIds = new Set();
+
+function bridgeKeyOk(req) {
+  const sent = String(req.get('x-bridge-key') || '');
+  return LIVE_BRIDGE_KEY.length >= 16 && sent.length === LIVE_BRIDGE_KEY.length &&
+    require('crypto').timingSafeEqual(Buffer.from(sent), Buffer.from(LIVE_BRIDGE_KEY));
+}
+
+app.post('/api/bridge/demo', express.json({ limit: '64kb' }), (req, res) => {
+  if (!bridgeKeyOk(req)) return res.status(401).json({ ok: false, error: 'wrong-key' });
+  const list = Array.isArray(req.body && req.body.vehicles) ? req.body.vehicles.slice(0, 200) : [];
+  const now = Date.now();
+  let shown = 0;
+  for (const v of list) {
+    const busId = cleanBusId(v && v.id);
+    if (!busId || !isNum(v.lat, -90, 90) || !isNum(v.lng, -180, 180)) continue;
+    const position = {
+      busId,
+      kind: v.kind === 'train' ? 'train' : 'bus',
+      label: typeof v.label === 'string' ? v.label.slice(0, 24) : null,
+      demo: true,
+      lat: v.lat,
+      lng: v.lng,
+      speed: isNum(v.speed, 0, 60) ? v.speed : null,
+      heading: isNum(v.heading, 0, 360) ? v.heading : null,
+      accuracy: 5,
+      ts: now,
+    };
+    demoIds.add(busId);
+    lastPositions.set(busId, position);
+    io.to('bus:' + busId).to('all').emit('position', position);
+    shown += 1;
+  }
+  res.json({ ok: true, shown });
+});
+
+app.post('/api/bridge/demo/stop', (req, res) => {
+  if (!bridgeKeyOk(req)) return res.status(401).json({ ok: false, error: 'wrong-key' });
+  for (const busId of demoIds) {
+    lastPositions.delete(busId);
+    io.to('bus:' + busId).to('all').emit('bus:offline', { busId });
+  }
+  const removed = demoIds.size;
+  demoIds.clear();
+  res.json({ ok: true, removed });
 });
 
 app.post('/api/bus/stop', (req, res) => {

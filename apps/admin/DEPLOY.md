@@ -89,6 +89,10 @@ the admin **Live** map and **Dashboard**, and their trips are kept.
    ```
    LIVE_BRIDGE_KEY=<the key>
    ```
+   and the live server's address on this machine:
+   ```
+   LIVE_SERVER_URL=http://127.0.0.1:3000
+   ```
    then `pm2 restart smart-go-admin`.
 3. Restart the live server with the same key and the admin address:
    ```bash
@@ -104,6 +108,11 @@ Which bus a shared position belongs to:
 - Otherwise a bus called `APP-<id>` is made (e.g. `APP-138`) and put on route 138 if that route exists.
 
 So for real buses, type the registration number in the app's bus mode.
+
+**Demo simulation for everyone.** Live → Demo simulation → **Start simulation** (system admin)
+runs sample buses and trains on the admin server. With this link they also show in the app
+and on the passenger web, until **Stop simulation** (or after 2 hours). Demo vehicles are
+never saved in the database.
 
 ## Updating later
 

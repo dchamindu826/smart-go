@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_state.dart';
 import 'screens/location_screen.dart';
 import 'screens/shell.dart';
+import 'screens/splash_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'theme.dart';
 
@@ -41,7 +42,8 @@ class SmartGoApp extends StatelessWidget {
               child: child!,
             );
           },
-          home: state.onboarded ? const AppShell() : const WelcomeScreen(),
+          // The splash shows the national emblem, then opens the app.
+          home: SplashScreen(next: state.onboarded ? const AppShell() : const WelcomeScreen()),
           routes: {
             '/location': (_) => const LocationScreen(),
             '/home': (_) => const AppShell(),

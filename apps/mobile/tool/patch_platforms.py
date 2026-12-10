@@ -62,6 +62,49 @@ def patch_android() -> None:
     print("android: manifest and applicationId patched")
 
 
+# Deep blue behind the app while it starts, matching the splash screen (no white flash).
+SPLASH_HEX = "#06102E"
+
+
+def patch_launch_colours() -> None:
+    android_res = ROOT / "android/app/src/main/res"
+    if android_res.exists():
+        values = android_res / "values"
+        values.mkdir(parents=True, exist_ok=True)
+        (values / "splash_colors.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            f'    <color name="splash_background">{SPLASH_HEX}</color>\n</resources>\n'
+        )
+        for folder in ["drawable", "drawable-v21"]:
+            launch = android_res / folder / "launch_background.xml"
+            if launch.exists():
+                launch.write_text(
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                    '    <item android:drawable="@color/splash_background" />\n'
+                    '</layer-list>\n'
+                )
+        # Android 12 and later draw their own start screen: give it the same colour.
+        v31 = android_res / "values-v31"
+        v31.mkdir(parents=True, exist_ok=True)
+        (v31 / "splash_styles.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+            '    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">\n'
+            '        <item name="android:windowSplashScreenBackground">@color/splash_background</item>\n'
+            '        <item name="android:windowBackground">@drawable/launch_background</item>\n'
+            '    </style>\n</resources>\n'
+        )
+        print("android: launch colour patched")
+    board = ROOT / "ios/Runner/Base.lproj/LaunchScreen.storyboard"
+    if board.exists():
+        r, g, b = (int(SPLASH_HEX[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        colour = (f'<color key="backgroundColor" red="{r:.4f}" green="{g:.4f}" blue="{b:.4f}" '
+                  'alpha="1" colorSpace="custom" customColorSpace="sRGB"/>')
+        text, n = re.subn(r'<color key="backgroundColor"[^>]*/>', colour, board.read_text())
+        board.write_text(text)
+        print(f"ios: launch colour patched ({n} views)")
+
+
 def patch_ios() -> None:
     plist_path = ROOT / "ios/Runner/Info.plist"
     if not plist_path.exists():
@@ -104,4 +147,5 @@ def patch_ios() -> None:
 if __name__ == "__main__":
     patch_android()
     patch_ios()
+    patch_launch_colours()
     sys.exit(0)

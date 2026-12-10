@@ -346,10 +346,10 @@
 
   // Every other live bus, as a small dot with its number. Tap one to track it.
   const others = new Map(); // busId -> { marker, ts }
-  function otherIcon(id) {
-    const safe = String(id).replace(/[^A-Za-z0-9_-]/g, '');
+  function otherIcon(pos) {
+    const safe = String(pos.label || pos.busId).replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 24);
     return L.divIcon({
-      className: 'other-bus',
+      className: 'other-bus' + (pos.kind === 'train' ? ' train' : ''),
       iconSize: null,
       iconAnchor: [9, 9],
       html: '<span class="dot"></span><span class="num">' + safe + '</span>',
@@ -367,7 +367,7 @@
       entry.marker.setLatLng([pos.lat, pos.lng]);
       entry.ts = Date.now();
     } else {
-      const marker = L.marker([pos.lat, pos.lng], { icon: otherIcon(pos.busId), keyboard: true, title: 'Bus ' + pos.busId })
+      const marker = L.marker([pos.lat, pos.lng], { icon: otherIcon(pos), keyboard: true, title: (pos.kind === 'train' ? 'Train ' : 'Bus ') + pos.busId })
         .addTo(map)
         .on('click', () => { el('watchId').value = pos.busId; watch(pos.busId); });
       others.set(pos.busId, { marker, ts: Date.now() });

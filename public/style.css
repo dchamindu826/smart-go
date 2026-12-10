@@ -104,3 +104,4 @@ button:focus-visible, input:focus-visible { outline: 3px solid #93B4F5; outline-
   background: #1565C0; color: #fff; font: 700 11px/1 system-ui, sans-serif;
   padding: 3px 6px; border-radius: 8px; border: 1.5px solid #fff;
 }
+.other-bus.train .dot, .other-bus.train .num { background: #6d28d9; }
