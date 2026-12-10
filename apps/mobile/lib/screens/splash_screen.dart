@@ -6,7 +6,7 @@ import '../app_state.dart';
 import '../theme.dart';
 
 /// Opening screen: the national emblem rises in with a soft golden glow and a light sweep,
-/// then "Smart Go", "Your national travel partner" and "Powered by LUMI AI Solutions" appear.
+/// then "Smart Go", "Your national travel partner" and "Powered by" with the LUMI AI Solutions logo appear.
 /// When it finishes, the app opens with a fade. Shorter when the phone asks for less motion.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key, required this.next});
@@ -204,10 +204,13 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                   'Powered by',
                   style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12, letterSpacing: 1),
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  'LUMI AI Solutions',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 0.6),
+                const SizedBox(height: 8),
+                Image.asset(
+                  'assets/images/lumi_logo.png',
+                  height: 64,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.high,
+                  semanticLabel: 'LUMI AI Solutions',
                 ),
               ]),
             ),
