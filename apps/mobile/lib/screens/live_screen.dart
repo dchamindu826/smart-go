@@ -73,7 +73,7 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
       final at = entry.value.at(now);
       if (at == null) continue;
       final trail = _trails[entry.key] ??= TrainTrail.behind(at.lat, at.lng, at.heading);
-      trail.add(at.lat, at.lng);
+      trail.add(at.lat, at.lng, at.heading);
     }
     _frame.value++;
     if (!_fleet.values.any((m) => m.isMoving(now))) _frames.stop();

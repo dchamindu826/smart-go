@@ -133,10 +133,9 @@ export async function loadRoad(route: DemoRoute): Promise<{ line: Line; onRoad: 
   return { line: buildLine(route.stops), onRoad: false };
 }
 
-/** Rail geometry for every demo line, from one OpenStreetMap request. */
-export async function loadRails(lines: DemoRailLine[]) {
-  const graph = await loadRailGraph(lines.map((l) => l.bbox));
-  return lines.map((l) => ({ rail: l, ...railLine(graph, l.stations) }));
+/** Rail geometry for one demo line: the track between its stations, or null if not found. */
+export async function loadRail(line: DemoRailLine): Promise<Line | null> {
+  return railLine(await loadRailGraph([line.bbox]), line.stations);
 }
 
 // ---------- Vehicles ----------

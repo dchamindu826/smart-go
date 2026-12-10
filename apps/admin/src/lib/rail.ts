@@ -1,42 +1,56 @@
 // Railway geometry from OpenStreetMap (Overpass API): builds a track graph and finds
-// the path along the rails between stations. Falls back to straight lines if unavailable.
+// the path along the rails between stations. A train is never drawn off the track: with no
+// track found, the line is left out.
 import { buildLine, distance, type LatLng, type Line } from './geo';
 
 type Graph = { nodes: Map<string, LatLng>; adj: Map<string, { to: string; w: number }[]> };
 export type BBox = [south: number, west: number, north: number, east: number];
 
-// Public Overpass servers, tried in turn: the main one is often busy.
+// Public Overpass servers, tried in turn: each one is often busy or rate-limited.
 const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
 const key = (p: { lat: number; lon: number }) => p.lat.toFixed(6) + ',' + p.lon.toFixed(6);
 
 type OverpassWay = { type: string; geometry?: { lat: number; lon: number }[] };
 
+/** Why the last rail download failed, for the admin's note and the setup script. */
+export let lastRailError = '';
+
 async function fetchRailWays(query: string): Promise<OverpassWay[] | null> {
-  for (const url of OVERPASS) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        body: 'data=' + encodeURIComponent(query),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'smart-go-admin (demo simulation)' },
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!res.ok) continue;
-      const data = (await res.json()) as { elements?: OverpassWay[] };
-      if (data.elements && data.elements.length > 0) return data.elements;
-    } catch {
-      // try the next server
+  const errors: string[] = [];
+  for (let round = 0; round < 2; round++) {
+    for (const url of OVERPASS) {
+      const host = new URL(url).host;
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          body: 'data=' + encodeURIComponent(query),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'smart-go-admin (demo simulation)' },
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!res.ok) { errors.push(`${host}: HTTP ${res.status}`); continue; }
+        const data = (await res.json()) as { elements?: OverpassWay[] };
+        if (data.elements && data.elements.length > 0) { lastRailError = ''; return data.elements; }
+        errors.push(`${host}: no track in the area`);
+      } catch (e) {
+        const cause = e instanceof Error && e.cause instanceof Error ? ` (${e.cause.message})` : '';
+        errors.push(`${host}: ${e instanceof Error ? e.message : 'failed'}${cause}`);
+      }
     }
+    // Busy servers usually answer again after a short wait.
+    if (round === 0) await new Promise((r) => setTimeout(r, 4000));
   }
+  lastRailError = errors.slice(-OVERPASS.length).join('; ');
   return null;
 }
 
 export async function loadRailGraph(boxes: BBox[]): Promise<Graph | null> {
   const parts = boxes.map((b) => `way["railway"="rail"](${b.join(',')});`).join('');
-  const query = `[out:json][timeout:25];(${parts});out geom;`;
+  const query = `[out:json][timeout:40];(${parts});out geom;`;
   const elements = await fetchRailWays(query);
   if (!elements) return null;
   const nodes = new Map<string, LatLng>();
@@ -144,20 +158,18 @@ function shortestPath(graph: Graph, from: string, to: string): string[] | null {
   return path.reverse();
 }
 
-/** Track line through the stations, in order. Any stretch with no track found is drawn straight. */
-export function railLine(graph: Graph | null, stations: LatLng[]): { line: Line; onRails: boolean } {
-  if (!graph) return { line: buildLine(stations), onRails: false };
+/** Track line through the stations, in order, or null if any stretch has no track found. */
+export function railLine(graph: Graph | null, stations: LatLng[]): Line | null {
+  if (!graph) return null;
   const pts: LatLng[] = [];
-  let found = 0;
   for (let i = 1; i < stations.length; i++) {
-    const path = shortestPath(graph, nearest(graph, stations[i - 1]), nearest(graph, stations[i]));
-    if (path && path.length > 1) {
-      found += 1;
-      for (const k of pts.length ? path.slice(1) : path) pts.push(graph.nodes.get(k)!);
-    } else {
-      if (!pts.length) pts.push(stations[i - 1]);
-      pts.push(stations[i]);
-    }
+    const a = nearest(graph, stations[i - 1]);
+    const b = nearest(graph, stations[i]);
+    // A station far from any track means the track there was not downloaded.
+    if (distance(graph.nodes.get(a)!, stations[i - 1]) > 400 || distance(graph.nodes.get(b)!, stations[i]) > 400) return null;
+    const path = shortestPath(graph, a, b);
+    if (!path || path.length < 2) return null;
+    for (const k of pts.length ? path.slice(1) : path) pts.push(graph.nodes.get(k)!);
   }
-  return { line: buildLine(pts), onRails: found === stations.length - 1 };
+  return pts.length > 1 ? buildLine(pts) : null;
 }

@@ -30,6 +30,39 @@ void main() {
     expect(cars.every((c) => c.$1 < 6.9), isTrue);
   });
 
+  test('a position corrected backwards does not pile the coaches up', () {
+    final trail = TrainTrail();
+    for (var i = 0; i <= 20; i++) {
+      trail.add(6.9 + i * 10 / 111320, 79.9);
+    }
+    // Pulled back 30 m, then on again.
+    trail.add(6.9 + 170 / 111320, 79.9);
+    for (var i = 18; i <= 24; i++) {
+      trail.add(6.9 + i * 10 / 111320, 79.9);
+    }
+    final cars = trail.carsBehind(5, 30);
+    expect(cars, hasLength(5));
+    for (var i = 0; i < cars.length; i++) {
+      expect(cars[i].$3, closeTo(0, 1));
+      if (i > 0) {
+        expect(distanceMetres(cars[i - 1].$1, cars[i - 1].$2, cars[i].$1, cars[i].$2), closeTo(30, 1));
+      }
+    }
+  });
+
+  test('a train that turns round gets its coaches on the new side', () {
+    final trail = TrainTrail.behind(6.9, 79.9, 0);
+    trail.add(6.9, 79.9, 0);
+    // Now heading south.
+    for (var i = 1; i <= 3; i++) {
+      trail.add(6.9 - i * 10 / 111320, 79.9, 180);
+    }
+    final cars = trail.carsBehind(6, 22);
+    expect(cars, hasLength(6));
+    expect(cars.every((c) => c.$1 > 6.9 - 30 / 111320), isTrue);
+    expect(cars.every((c) => (c.$3 - 180).abs() < 1), isTrue);
+  });
+
   test('metres per pixel halves with each zoom level', () {
     expect(metresPerPixel(15, 0) / metresPerPixel(16, 0), closeTo(2, 1e-9));
   });

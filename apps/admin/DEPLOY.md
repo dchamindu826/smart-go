@@ -114,6 +114,18 @@ runs sample buses and trains on the admin server. With this link they also show 
 and on the passenger web, until **Stop simulation** (or after 2 hours). Demo vehicles are
 never saved in the database.
 
+**Demo map shapes.** Buses follow real roads and trains real track, downloaded from public
+map servers (OSRM and OpenStreetMap). Trains run only where their track was found, so a
+train is never shown off the rails. If the Live map's note says a line has no trains, run
+this once from `apps/admin` (on the server or any computer with internet):
+
+```bash
+npm run demo:map
+```
+
+It saves the shapes to `data/demo-geometry.json`; commit that file so the demo never
+needs those servers again, then stop and start the demo.
+
 ## Updating later
 
 ```bash

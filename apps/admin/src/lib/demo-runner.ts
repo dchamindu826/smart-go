@@ -2,10 +2,9 @@ import 'server-only';
 // Runs the demo simulation on the admin web's server, not in a browser, so it keeps going
 // with no page open and every screen sees the same buses and trains: the admin Live map,
 // the Smart Go app and the passenger web (through the live tracking server, server.js).
-import { mkdir, readFile, writeFile } from 'fs/promises';
-import path from 'path';
-import { buildLine, headingAt, pointAt, type Line } from './geo';
-import { DEMO_RAIL, DEMO_ROUTES, loadRails, loadRoad, Simulation, TRAIN_CARS, type Area } from './demo-sim';
+import { headingAt, pointAt } from './geo';
+import { loadGeometry, toPts } from './demo-geometry';
+import { Simulation, TRAIN_CARS, type Area } from './demo-sim';
 
 /** Metres between train cars (a coach is about 20 m long). */
 const CAR_SPACING_M = 22;
@@ -13,49 +12,6 @@ const CAR_SPACING_M = 22;
 const MAX_RUN_MS = 2 * 60 * 60 * 1000;
 const STEP_MS = 250;
 const SEND_EVERY_MS = 2000;
-
-// Road and rail shapes, saved after the first good download so later starts do not
-// depend on the public route and rail servers.
-const GEOMETRY_CACHE = path.join(process.cwd(), '.cache', 'demo-geometry.json');
-type Geometry = { roads: Record<string, [number, number][]>; rails: Record<string, [number, number][]> };
-
-async function readGeometry(): Promise<Geometry | null> {
-  try {
-    const data = JSON.parse(await readFile(GEOMETRY_CACHE, 'utf8')) as Geometry;
-    const complete = DEMO_ROUTES.every((r) => data.roads?.[r.number]?.length > 1)
-      && DEMO_RAIL.every((r) => data.rails?.[r.name]?.length > 1);
-    return complete ? data : null;
-  } catch {
-    return null;
-  }
-}
-
-const toLine = (pts: [number, number][]): Line => buildLine(pts.map(([lat, lng]) => ({ lat, lng })));
-const toPts = (line: Line) => line.pts.map((p) => [p.lat, p.lng] as [number, number]);
-
-/** Road and rail lines: from the saved copy, otherwise downloaded (and saved when all came through). */
-async function loadGeometry() {
-  const saved = await readGeometry();
-  if (saved) {
-    return {
-      roads: DEMO_ROUTES.map((r) => ({ r, line: toLine(saved.roads[r.number]), onRoad: true })),
-      rails: DEMO_RAIL.map((rail) => ({ rail, line: toLine(saved.rails[rail.name]), onRails: true })),
-    };
-  }
-  const [roads, rails] = await Promise.all([
-    Promise.all(DEMO_ROUTES.map(async (r) => ({ r, ...(await loadRoad(r)) }))),
-    loadRails(DEMO_RAIL),
-  ]);
-  if (roads.every((x) => x.onRoad) && rails.every((x) => x.onRails)) {
-    const geometry: Geometry = {
-      roads: Object.fromEntries(roads.map(({ r, line }) => [r.number, toPts(line)])),
-      rails: Object.fromEntries(rails.map(({ rail, line }) => [rail.name, toPts(line)])),
-    };
-    await mkdir(path.dirname(GEOMETRY_CACHE), { recursive: true }).catch(() => undefined);
-    await writeFile(GEOMETRY_CACHE, JSON.stringify(geometry)).catch(() => undefined);
-  }
-  return { roads, rails };
-}
 
 export type DemoScene = {
   routes: { number: string; name: string; color: string; area: Area; line: [number, number][] }[];
@@ -181,25 +137,30 @@ export async function startDemo(speed = 1): Promise<void> {
   if (g.__smartGoDemoStarting) return g.__smartGoDemoStarting;
 
   g.__smartGoDemoStarting = (async () => {
-    const { roads, rails } = await loadGeometry();
+    const { roads, rails, railError } = await loadGeometry();
     const sim = new Simulation();
     sim.carSpacingM = CAR_SPACING_M;
-    for (const { rail, line } of rails) sim.addRail(rail, line);
+    // A train runs only on track that was found, never across open ground or the sea.
+    for (const { rail, line } of rails) if (line) sim.addRail(rail, line);
     for (const { r, line } of roads) sim.addRoute(r, line);
 
     const roadOk = roads.every((x) => x.onRoad);
-    const railOk = rails.every((x) => x.onRails);
+    const noTrack = rails.filter((x) => !x.line).map((x) => x.rail.name);
     const scene: DemoScene = {
       routes: roads.map(({ r, line }) => ({
         number: r.number, name: r.name, color: r.color, area: r.area,
         line: toPts(line),
       })),
-      rails: rails.map(({ rail, line }) => ({
+      rails: rails.filter((x) => x.line).map(({ rail, line }) => ({
         name: rail.name, color: rail.color, area: rail.area, stations: rail.stations,
-        line: toPts(line),
+        line: toPts(line!),
       })),
-      note: [roadOk ? '' : 'Road router unreachable: straight lines between stops.', railOk ? '' : 'Rail data unreachable: straight lines between stations where the track was not found.']
-        .filter(Boolean).join(' '),
+      note: [
+        roadOk ? '' : 'Road router unreachable: straight lines between stops.',
+        noTrack.length
+          ? `No trains on ${noTrack.join(', ')}: rail data could not be downloaded (${railError}). Run "npm run demo:map" in apps/admin, then restart the demo.`
+          : '',
+      ].filter(Boolean).join(' '),
     };
 
     const runner: Runner = {
