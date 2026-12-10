@@ -3,3 +3,6 @@ node_modules
 .env
 *.tsbuildinfo
 next-env.d.ts
+
+# Saved road and rail shapes for the demo
+/.cache

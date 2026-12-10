@@ -6,6 +6,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme.dart';
 
+/// Length of a drawn vehicle in pixels: 26 px at zoom 13.5, growing to 54 px at street
+/// level (zoom 18 and closer). A train coach is drawn the same length as the engine.
+double vehicleLengthPx(double zoom) => (26 + (zoom - VehicleMarker.dotBelowZoom) * 6.2).clamp(26.0, 54.0);
+
 /// Size of the map marker box. The vehicle is drawn in the middle and turned to its heading.
 const double vehicleMarkerBox = 140;
 
@@ -41,8 +45,7 @@ class VehicleMarker extends StatelessWidget {
     final zoom = MapCamera.of(context).zoom;
     if (zoom < dotBelowZoom) return _dot();
 
-    // 26 px long at zoom 13.5, growing to 54 px at street level (zoom 18 and closer).
-    final length = (26 + (zoom - dotBelowZoom) * 6.2).clamp(26.0, 54.0);
+    final length = vehicleLengthPx(zoom);
     final width = train ? length * 32 / 110 : length * 0.4;
     final vehicle = Center(
       child: Transform.rotate(
@@ -179,6 +182,57 @@ class _NumberTag extends StatelessWidget {
   }
 }
 
+/// A train coach seen from above, behind the engine. Windows light up at night.
+class TrainCoachMarker extends StatelessWidget {
+  const TrainCoachMarker({super.key, required this.heading, required this.lightsOn});
+
+  final double heading;
+  final bool lightsOn;
+
+  @override
+  Widget build(BuildContext context) {
+    final zoom = MapCamera.of(context).zoom;
+    if (zoom < VehicleMarker.dotBelowZoom) return const SizedBox.shrink();
+    final length = vehicleLengthPx(zoom);
+    final width = length * 32 / 110;
+    return Center(
+      child: Transform.rotate(
+        angle: heading * math.pi / 180,
+        child: SizedBox(
+          width: width,
+          height: length,
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(width * 0.2),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 4, offset: const Offset(0, 2))],
+                ),
+              ),
+            ),
+            Positioned.fill(child: SvgPicture.string(_coachSvg, fit: BoxFit.fill)),
+            Positioned(
+              left: width * 0.25,
+              right: width * 0.25,
+              top: length * 0.08,
+              bottom: length * 0.08,
+              child: _Glow(
+                on: lightsOn,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(2),
+                    boxShadow: [BoxShadow(color: const Color(0xFFFFD682).withValues(alpha: 0.45), blurRadius: 8, spreadRadius: 2)],
+                  ),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 /// Fades lights in and out when night starts or ends.
 class _Glow extends StatelessWidget {
   const _Glow({required this.on, required this.child});
@@ -273,5 +327,22 @@ const _trainSvg = '''
 <rect x="7.5" y="26" width="2" height="76" rx="1" fill="#fff" opacity=".2"/>
 <circle cx="7" cy="6.5" r="1.3" fill="#FFF4B8"/>
 <circle cx="25" cy="6.5" r="1.3" fill="#FFF4B8"/>
+</svg>
+''';
+
+/// Sri Lanka Railways coach from above (blue with a red band), same size as the engine.
+const _coachSvg = '''
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 110">
+<defs>
+<linearGradient id="c" x1="0" x2="1"><stop offset="0" stop-color="#1B3361"/><stop offset=".5" stop-color="#3A64AE"/><stop offset="1" stop-color="#1B3361"/></linearGradient>
+</defs>
+<rect x="3" y="2" width="26" height="106" rx="4" fill="url(#c)"/>
+<rect x="3" y="10" width="26" height="2" fill="#D92D20"/>
+<rect x="3" y="98" width="26" height="2" fill="#D92D20"/>
+<rect x="11" y="18" width="10" height="74" rx="2" fill="#14284A"/>
+<rect x="12.5" y="20" width="7" height="70" rx="1.5" fill="#5D7DB3" opacity=".55"/>
+<rect x="6.5" y="14" width="2" height="82" rx="1" fill="#fff" opacity=".18"/>
+<rect x="13" y="0" width="6" height="3" rx="1" fill="#1F2937"/>
+<rect x="13" y="107" width="6" height="3" rx="1" fill="#1F2937"/>
 </svg>
 ''';

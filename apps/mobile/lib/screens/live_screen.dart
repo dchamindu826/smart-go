@@ -11,6 +11,7 @@ import '../config.dart';
 import '../services/buses_api.dart';
 import '../services/eta.dart';
 import '../services/live_service.dart';
+import '../services/train_trail.dart';
 import '../services/vehicle_motion.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -55,12 +56,26 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
   /// Every live bus, each gliding smoothly between its GPS updates.
   final _fleet = <String, VehicleMotion>{};
 
+  /// Where each train's engine has been drawn, so its coaches follow the track.
+  final _trails = <String, TrainTrail>{};
+
+  /// Coaches drawn behind each train engine.
+  static const _coaches = 6;
+
   /// Latest report of every vehicle on the map (bus or train, its label).
   final _info = <String, BusPosition>{};
   final _frame = ValueNotifier<int>(0);
   late final Ticker _frames = createTicker((_) {
-    _frame.value++;
     final now = DateTime.now();
+    // Record where each train's engine is, for its coaches.
+    for (final entry in _fleet.entries) {
+      if (!(_info[entry.key]?.train ?? false)) continue;
+      final at = entry.value.at(now);
+      if (at == null) continue;
+      final trail = _trails[entry.key] ??= TrainTrail.behind(at.lat, at.lng, at.heading);
+      trail.add(at.lat, at.lng);
+    }
+    _frame.value++;
     if (!_fleet.values.any((m) => m.isMoving(now))) _frames.stop();
   });
 
@@ -296,7 +311,23 @@ class LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMi
                   // The followed bus is drawn last, on top of the others.
                   final ids = _fleet.keys.toList()
                     ..sort((a, b) => (a == _selected ? 1 : 0) - (b == _selected ? 1 : 0));
+                  final zoom = MapCamera.of(context).zoom;
                   return MarkerLayer(markers: [
+                    // Train coaches first, so engines and buses draw on top.
+                    for (final id in ids)
+                      if ((_info[id]?.train ?? false) && zoom >= VehicleMarker.dotBelowZoom)
+                        if (_fleet[id]!.at(now) case final at?)
+                          for (final car in (_trails[id]?.carsBehind(
+                                    _coaches,
+                                    vehicleLengthPx(zoom) * metresPerPixel(zoom, at.lat) * 1.04,
+                                  ) ??
+                                  const <(double, double, double)>[]))
+                            Marker(
+                              point: LatLng(car.$1, car.$2),
+                              width: vehicleMarkerBox,
+                              height: vehicleMarkerBox,
+                              child: TrainCoachMarker(heading: car.$3, lightsOn: dark),
+                            ),
                     for (final id in ids)
                       if (_fleet[id]!.at(now) case final at?)
                         Marker(
